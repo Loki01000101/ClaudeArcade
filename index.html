@@ -211,7 +211,7 @@ function press(id) {
 function release(id) {
   if (id !== undefined) { inputs.delete(id); if (inputs.size) return; } else inputs.clear();
   held = false; readyHoldT = -1;
-  dropRope();
+  if (state !== 'paused') dropRope(); // a paused swing keeps its rope
 }
 function dropRope() {
   if (p && p.rope) { p.lastNode = p.rope.n; p.lastL = Math.min(p.rope.L, p.rope.goal); p.lastRelease = gameT; p.rope = null; }
@@ -245,8 +245,10 @@ const READY = 3;
 let readyT = 0, readyHoldT = -1; // readyHoldT: how long a fresh press during the countdown has been held (-1 = none)
 function begin(m, lvl) { mode = m; reset(lvl); state = 'ready'; readyT = READY; readyHoldT = -1; held = true; }
 function toMenu() { release(); reset(1); state = 'menu'; menuT = 0; }
-function pause() { if (state === 'play') { release(); state = 'paused'; } }
-function resume() { state = 'play'; }
+function pause() { if (state === 'play') { state = 'paused'; release(); } }
+// resuming with a grab input (id) holds on, so the kept rope stays until that input is released;
+// resuming any other way leaves the rope on until the next grab press + release
+function resume(id) { state = 'play'; if (id !== undefined) { inputs.add(id); held = true; } }
 function changeLvl(dlt) { menuSel = 1; menuLvl = Math.max(1, Math.min(10, menuLvl + dlt)); sfx.menu(); }
 function activate(i) {
   sfx.menu();
@@ -276,7 +278,7 @@ addEventListener('keydown', e => {
     return;
   }
   if (state === 'scores') { if (['Escape', 'Space', 'Enter', 'Backspace', 'KeyQ'].includes(k)) { state = 'menu'; sfx.menu(); } return; }
-  if (state === 'paused') { if (k === 'KeyP' || k === 'Escape' || k === 'Space') resume(); else if (k === 'KeyQ') toMenu(); return; }
+  if (state === 'paused') { if (GRAB.includes(k)) { if (!e.repeat) resume(k); } else if (k === 'KeyP' || k === 'Escape') resume(); else if (k === 'KeyQ') toMenu(); return; }
   if (state === 'dead') { if (k === 'Escape' || k === 'KeyM' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) press(k); return; }
   if (state === 'ready') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) { inputs.add(k); held = true; readyHoldT = 0; } return; }
   if (state === 'play') {
@@ -292,12 +294,12 @@ screen.addEventListener('pointerdown', e => {
   const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / scale, y = (e.clientY - r.top - offY) / scale;
   mouse = {x, y};
   const h = hitAt(x, y);
-  if (h) { h.act(); return; }
+  if (h) { if (h.act === resume) resume(pid); else h.act(); return; }
   if (state === 'menu') {
     return;
   }
   if (state === 'scores') { state = 'menu'; sfx.menu(); return; }
-  if (state === 'paused') { resume(); return; }
+  if (state === 'paused') { resume(pid); return; }
   if (state === 'ready') { inputs.add(pid); held = true; readyHoldT = 0; return; }
   press(pid);
 });
@@ -311,7 +313,7 @@ screen.addEventListener('pointermove', e => {
 screen.addEventListener('pointerleave', () => { mouse = null; });
 addEventListener('pointerup', e => release('p' + e.pointerId));
 addEventListener('pointercancel', e => release('p' + e.pointerId));
-addEventListener('blur', () => { release(); pause(); });
+addEventListener('blur', () => { pause(); release(); }); // pause first so the rope is kept
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
 // ---------- physics ----------
