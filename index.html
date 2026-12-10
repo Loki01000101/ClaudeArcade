@@ -649,9 +649,10 @@ function drawMenu(time) {
   const left = cx - 150, y0 = yEnd + 74;
   rows.forEach((r, i) => {
     const y = y0 + i * 36, sel = i === menuSel, col = sel ? C.orange : C.ink;
-    if (sel && hovered(left - 10, y, 220, 32)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 16, 220, 32); }
+    // row is 210 wide so it ends before the ◀ arrow's hit box (which starts at left + 202)
+    if (sel && hovered(left - 10, y, 210, 32)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 16, 210, 32); }
     text((sel ? '> ' : '  ') + r, left, y, col, 18, 'left', sel ? 8 : 0, sel);
-    uiHits.push({x: left - 10, y, w: 220, h: 32, row: i, act: () => { menuSel = i; activate(i); }});
+    uiHits.push({x: left - 10, y, w: 210, h: 32, row: i, act: () => { menuSel = i; activate(i); }});
     if (i === 1) {
       const ax = left + 220;
       const hl = hovered(ax - 18, y, 36, 32), hr = hovered(ax + 50, y, 36, 32);
