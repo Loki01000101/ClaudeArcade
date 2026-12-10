@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Arcade</title>
+<meta name="description" content="Claude Arcade: small, original browser games that run inside a terminal window.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* Arcade hub: same terminal-window shell as the games (see CLAUDE.md, "Terminal style") */
+:root{color-scheme:light dark;--bg:light-dark(#cfd4da,#050607);--ink:light-dark(#1b1e22,#c9d1d9)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;overflow-x:clip;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+.term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
+.bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
+.bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+.bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen{position:relative;min-height:clamp(300px,64vh,600px);padding:clamp(16px,3vw,32px);color:#c9d1d9;font-size:14px}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
+.logo{margin:8px 0 20px;color:#d97757;font:clamp(5px,1.6vw,13px)/1 "JetBrains Mono",ui-monospace,Consolas,monospace;text-shadow:.3em .3em 0 #7a3b26;overflow:hidden}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+p{margin:0 0 6px}
+.u{color:#87d75f}.p{color:#5fafff}.dim{color:#8b949e}.y{color:#e5c07b}
+.ls{list-style:none;margin:4px 0 22px;padding:0}
+.ls a{display:grid;grid-template-columns:auto auto 1fr;gap:0 2ch;padding:4px 8px;margin:0 -8px;color:inherit;text-decoration:none;border:1px solid transparent}
+.ls a:hover,.ls a:focus-visible{background:#d9775726;border-color:#d97757;outline:none}
+.ls .name{color:#5fd7d7;font-weight:700}
+.ls a:hover .name,.ls a:focus-visible .name{color:#fff}
+.prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
+.cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.cur{animation:none}}
+@media(max-width:600px){.screen,.prompt{font-size:13px}.bar span{margin-right:0}.ls .perm{display:none}.ls a{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<div class="term">
+  <div class="bar"><i></i><i></i><i></i><span>claude@arcade: ~/games — zsh</span></div>
+  <main class="screen">
+    <h1 class="sr">Claude Arcade</h1>
+    <pre class="logo" aria-hidden="true">
+ ████ █      ███  █   █ ████  █████     ███  ████   ████  ███  ████  █████
+█     █     █   █ █   █ █   █ █        █   █ █   █ █     █   █ █   █ █
+█     █     █████ █   █ █   █ ████     █████ ████  █     █████ █   █ ████
+█     █     █   █ █   █ █   █ █        █   █ █  █  █     █   █ █   █ █
+ ████ █████ █   █  ███  ████  █████    █   █ █   █  ████ █   █ ████  █████</pre>
+    <p><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ ls -l</p>
+    <p class="dim">total 1</p>
+    <ul class="ls">
+      <li><a href="claude-swing/index.html">
+        <span class="perm dim">drwxr-xr-x  claude</span>
+        <span class="name">claude-swing/</span>
+        <span>grapple over /dev/null: hold to hook, mash to climb, dodge the <span class="y">rm -rf</span> lasers</span>
+      </a></li>
+    </ul>
+    <p class="dim"># click a game, or tab to it and press enter, to run it</p>
+  </main>
+  <div class="prompt"><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ <b>1</b> game installed<span class="cur"></span></div>
+</div>
+</body>
+</html>
