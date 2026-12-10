@@ -67,6 +67,7 @@ let state = 'menu', menuSel = 0, menuT = 0, uiHits = [], mouse = null, mode = 'e
 let p, nodes, walls, tramps, lasers, tokens, pups, parts = [], floats = [], camX, genX, trail, target, maxX, deadT, gameT;
 let lvlShown, lvlMsgT, score, lastM, combo, mult, multPop, airT, pw, range = BASE_RANGE, shake = 0, lastRank = -1;
 let cheat = false, cheatRun = false, keyBuf = '', held = false;
+const inputs = new Set(); // grab inputs currently down (key codes and 'p' + pointerId); the rope drops only when all are up
 
 // ---------- storage ----------
 function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
@@ -198,13 +199,18 @@ function findTarget() {
 }
 
 // ---------- input ----------
-function press() {
-  if (held) return; held = true;
-  if (state === 'dead') { if (deadT > 0.4) begin(mode, startLvl); return; }
-  if (state === 'play') grab();
+function press(id) {
+  const was = inputs.size > 0 || held; inputs.add(id); held = true;
+  if (state === 'dead') { if (!was && deadT > 0.4) begin(mode, startLvl); return; }
+  // a press while another input already holds acts like a tap (release + grab), so two-thumb mashing still climbs
+  if (state === 'play') { if (was) dropRope(); grab(); }
 }
-function release() {
+function release(id) {
+  if (id !== undefined) { inputs.delete(id); if (inputs.size) return; } else inputs.clear();
   held = false; readyHoldT = -1;
+  dropRope();
+}
+function dropRope() {
   if (p && p.rope) { p.lastNode = p.rope.n; p.lastL = Math.min(p.rope.L, p.rope.goal); p.lastRelease = gameT; p.rope = null; }
   if (p) { p.reel = false; p.stuck = 0; }
 }
@@ -268,17 +274,18 @@ addEventListener('keydown', e => {
   }
   if (state === 'scores') { if (['Escape', 'Space', 'Enter', 'Backspace', 'KeyQ'].includes(k)) { state = 'menu'; sfx.menu(); } return; }
   if (state === 'paused') { if (k === 'KeyP' || k === 'Escape' || k === 'Space') resume(); else if (k === 'KeyQ') toMenu(); return; }
-  if (state === 'dead') { if (k === 'Escape' || k === 'KeyM' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) press(); return; }
-  if (state === 'ready') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) { held = true; readyHoldT = 0; } return; }
+  if (state === 'dead') { if (k === 'Escape' || k === 'KeyM' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) press(k); return; }
+  if (state === 'ready') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) { inputs.add(k); held = true; readyHoldT = 0; } return; }
   if (state === 'play') {
     if (k === 'KeyP' || k === 'Escape') { pause(); return; }
     if (k === 'KeyM') { toggleMute(); return; }
-    if (GRAB.includes(k) && !e.repeat) press();
+    if (GRAB.includes(k) && !e.repeat) press(k);
   }
 });
-addEventListener('keyup', e => { if (GRAB.includes(e.code)) release(); });
+addEventListener('keyup', e => { if (GRAB.includes(e.code)) release(e.code); });
 screen.addEventListener('pointerdown', e => {
   e.preventDefault(); audio();
+  const pid = 'p' + e.pointerId;
   const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / scale, y = (e.clientY - r.top) / scale;
   mouse = {x, y};
   const h = hitAt(x, y);
@@ -288,8 +295,8 @@ screen.addEventListener('pointerdown', e => {
   }
   if (state === 'scores') { state = 'menu'; sfx.menu(); return; }
   if (state === 'paused') { resume(); return; }
-  if (state === 'ready') { held = true; readyHoldT = 0; return; }
-  press();
+  if (state === 'ready') { inputs.add(pid); held = true; readyHoldT = 0; return; }
+  press(pid);
 });
 function hitAt(x, y) { for (const h of uiHits) if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; return null; }
 screen.addEventListener('pointermove', e => {
@@ -299,8 +306,8 @@ screen.addEventListener('pointermove', e => {
   screen.style.cursor = h ? 'pointer' : state === 'play' ? 'crosshair' : 'default';
 });
 screen.addEventListener('pointerleave', () => { mouse = null; });
-addEventListener('pointerup', release);
-addEventListener('pointercancel', release);
+addEventListener('pointerup', e => release('p' + e.pointerId));
+addEventListener('pointercancel', e => release('p' + e.pointerId));
 addEventListener('blur', () => { release(); pause(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
