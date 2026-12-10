@@ -267,6 +267,7 @@ addEventListener('keydown', e => {
     if (keyBuf === '4924') { cheat = !cheat; keyBuf = ''; sfx.pup(); }
   }
   if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault();
+  if (k === 'KeyM') { if (!e.repeat) toggleMute(); return; } // mute works on every screen
   if (state === 'menu') {
     if (e.repeat && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
     if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + 3) % 4; sfx.menu(); }
@@ -274,16 +275,14 @@ addEventListener('keydown', e => {
     else if (k === 'ArrowLeft' || k === 'KeyA') changeLvl(-1);
     else if (k === 'ArrowRight' || k === 'KeyD') changeLvl(1);
     else if (k === 'Space' || k === 'Enter') activate(menuSel);
-    else if (k === 'KeyM') toggleMute();
     return;
   }
   if (state === 'scores') { if (['Escape', 'Space', 'Enter', 'Backspace', 'KeyQ'].includes(k)) { state = 'menu'; sfx.menu(); } return; }
   if (state === 'paused') { if (GRAB.includes(k)) { if (!e.repeat) resume(k); } else if (k === 'KeyP' || k === 'Escape') resume(); else if (k === 'KeyQ') toMenu(); return; }
-  if (state === 'dead') { if (k === 'Escape' || k === 'KeyM' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) press(k); return; }
+  if (state === 'dead') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) press(k); return; }
   if (state === 'ready') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) { inputs.add(k); held = true; readyHoldT = 0; } return; }
   if (state === 'play') {
     if (k === 'KeyP' || k === 'Escape') { pause(); return; }
-    if (k === 'KeyM') { toggleMute(); return; }
     if (GRAB.includes(k) && !e.repeat) press(k);
   }
 });
