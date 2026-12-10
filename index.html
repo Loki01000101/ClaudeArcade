@@ -23,7 +23,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mon
 .bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
 .bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
 .bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.screen{position:relative;height:clamp(300px,64vh,600px);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.screen{position:relative;height:clamp(200px,min(64vh,72vw),600px);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
 .screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 .screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
 .prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -54,12 +54,15 @@ const FONT = '"JetBrains Mono",ui-monospace,Consolas,monospace';
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
 const PUPS = {sudo: {label: '[sudo]', msg: 'sudo: shield armed'}, range: {label: '[--range]', msg: '--range: long rope 10s'}, nice: {label: '[nice]', msg: 'nice: slow-mo 5s'}};
 
-let scale = 1, dpr = 1, viewW = 1000;
+const MIN_VIEW_W = 700; // always show at least this much world width (rope range + text), letterboxing vertically if needed
+let scale = 1, dpr = 1, viewW = 1000, offY = 0;
 function resize() {
   dpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = screen.clientWidth, h = screen.clientHeight;
+  if (!w || !h) return;
   cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
-  scale = h / WH; viewW = w / scale;
+  scale = Math.min(h / WH, w / MIN_VIEW_W); viewW = w / scale;
+  offY = (h - WH * scale) / 2; // CSS px of letterbox above the world
 }
 const ro = new ResizeObserver(resize); ro.observe(screen); resize();
 
@@ -286,7 +289,7 @@ addEventListener('keyup', e => { if (GRAB.includes(e.code)) release(e.code); });
 screen.addEventListener('pointerdown', e => {
   e.preventDefault(); audio();
   const pid = 'p' + e.pointerId;
-  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / scale, y = (e.clientY - r.top) / scale;
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / scale, y = (e.clientY - r.top - offY) / scale;
   mouse = {x, y};
   const h = hitAt(x, y);
   if (h) { h.act(); return; }
@@ -300,7 +303,7 @@ screen.addEventListener('pointerdown', e => {
 });
 function hitAt(x, y) { for (const h of uiHits) if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; return null; }
 screen.addEventListener('pointermove', e => {
-  const r = cv.getBoundingClientRect(); mouse = {x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale};
+  const r = cv.getBoundingClientRect(); mouse = {x: (e.clientX - r.left) / scale, y: (e.clientY - r.top - offY) / scale};
   const h = hitAt(mouse.x, mouse.y);
   if (h && h.row !== undefined && h.row !== menuSel && state === 'menu') { menuSel = h.row; sfx.menu(); }
   screen.style.cursor = h ? 'pointer' : state === 'play' ? 'crosshair' : 'default';
@@ -717,7 +720,9 @@ function drawOverlays(time) {
 }
 
 function draw(time) {
-  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, cv.width, cv.height); // letterbox
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, dpr * offY);
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, viewW, WH);
   ctx.textBaseline = 'middle';
   ctx.fillStyle = C.grid;
