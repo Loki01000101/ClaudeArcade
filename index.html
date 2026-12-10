@@ -8,19 +8,64 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
-/* Arcade hub: same terminal-window shell as the games (see CLAUDE.md, "Terminal style") */
-:root{color-scheme:light dark;--bg:light-dark(#cfd4da,#050607);--ink:light-dark(#1b1e22,#c9d1d9)}
+/* Arcade hub. Intro: an unplugged cabinet in a dark room; click the plug -> it powers on -> the camera
+   zooms into its screen -> the terminal menu (same shell as the games, see CLAUDE.md) fades in. */
+:root{color-scheme:dark;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace;--lit:radial-gradient(ellipse at center,#151b22 0%,#0a0c0f 75%)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;overflow-x:clip;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+body{margin:0;background:#121418;color:#c9d1d9;font:16px/1.5 var(--mono);overflow:hidden}
+
+/* ---------- room / cabinet scene ---------- */
+.stage{position:fixed;inset:0;transform-origin:0 0;will-change:transform}
+.stage.zooming{transition:transform 1.4s cubic-bezier(.6,0,.2,1)}
+.stage svg{display:block;width:100%;height:100%;overflow:visible}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,#0000 45%,#000a)}
+.stage text{font-family:var(--mono)}
+.plug{cursor:pointer;outline:none}
+.plug .ring{opacity:.35;animation:pulse 1.6s ease-in-out infinite}
+.plug:hover .ring,.plug:focus-visible .ring{opacity:1;stroke-dasharray:none}
+.plug:hover .plug-body,.plug:focus-visible .plug-body{transform:translateY(-3px)}
+.plug .plug-body{transition:transform .15s}
+.stage.on .plug .ring,.stage.on .plug .hit{display:none}
+.stage.on .plug{cursor:default}
+.stage.on .prong{display:none} /* pushed into the socket */
+@keyframes pulse{50%{opacity:.8}}
+#hint{transition:opacity .3s}
+.stage.on #hint{opacity:0}
+/* powered-on pieces start hidden */
+.marq-lit,.lit,.coin-lit,.wall-glow{opacity:0}
+.beam{opacity:0;transform-box:fill-box;transform-origin:center}
+.stage.on .marq-lit{animation:flick .75s steps(1) forwards}
+.stage.on .coin-lit{transition:opacity .3s .45s;opacity:1}
+.stage.on .wall-glow{transition:opacity 1.2s .3s;opacity:1}
+.stage.on .beam{animation:crt .75s .3s ease-out forwards}
+.stage.on .lit{animation:show .25s .9s forwards}
+.stage.on .blink{animation:blink 1s 1.2s steps(1) infinite}
+@keyframes flick{0%{opacity:.25}12%{opacity:1}22%{opacity:.15}38%{opacity:1}48%{opacity:.35}62%,100%{opacity:1}}
+@keyframes crt{0%{opacity:1;transform:scale(0,.012)}35%{opacity:1;transform:scale(1,.012)}75%{opacity:1;transform:scale(1,1)}100%{opacity:0;transform:scale(1,1)}}
+@keyframes show{to{opacity:1}}
+@keyframes blink{50%{opacity:0}}
+/* skip / reduced motion: jump to the end state */
+.stage.instant .marq-lit,.stage.instant .lit,.stage.instant .coin-lit,.stage.instant .wall-glow{animation:none;transition:none;opacity:1}
+.stage.instant .beam{display:none}
+
+/* corner buttons */
+.chrome{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:3}
+.chrome button{font:700 13px var(--mono);color:#8b949e;background:#0d0f12cc;border:1px solid #ffffff22;padding:6px 10px;cursor:pointer}
+.chrome button:hover,.chrome button:focus-visible{color:#fff;border-color:#d97757;background:#d9775726;outline:none}
+
+/* ---------- menu: the inside of the screen ---------- */
+.menu{position:fixed;inset:0;z-index:2;display:grid;place-items:center;padding:clamp(8px,3vw,32px);background:var(--lit);overflow:auto;opacity:0;transition:opacity .35s}
+.menu[hidden]{display:none}
+.menu.show{opacity:1}
+.menu::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0009)}
 .term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
 .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
 .bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
 .bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
 .bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screen{position:relative;min-height:clamp(300px,64vh,600px);padding:clamp(16px,3vw,32px);color:#c9d1d9;font-size:14px}
-.screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
-.logo{margin:8px 0 20px;color:#d97757;font:clamp(5px,1.6vw,13px)/1 "JetBrains Mono",ui-monospace,Consolas,monospace;text-shadow:.3em .3em 0 #7a3b26;overflow:hidden}
+.logo{display:block;width:min(100%,640px);height:auto;margin:8px 0 22px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 p{margin:0 0 6px}
 .u{color:#87d75f}.p{color:#5fafff}.dim{color:#8b949e}.y{color:#e5c07b}
@@ -32,34 +77,295 @@ p{margin:0 0 6px}
 .prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
 .cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
-@keyframes blink{50%{opacity:0}}
-@media(prefers-reduced-motion:reduce){.cur{animation:none}}
+@media(prefers-reduced-motion:reduce){.cur,.plug .ring{animation:none}}
 @media(max-width:600px){.screen,.prompt{font-size:13px}.bar span{margin-right:0}.ls .perm{display:none}.ls a{grid-template-columns:1fr}}
 </style>
+<noscript><style>.stage,.chrome{display:none}.menu{display:grid!important;opacity:1!important}body{overflow:auto}</style></noscript>
 </head>
 <body>
-<div class="term">
-  <div class="bar"><i></i><i></i><i></i><span>claude@arcade: ~/games — zsh</span></div>
-  <main class="screen">
-    <h1 class="sr">Claude Arcade</h1>
-    <pre class="logo" aria-hidden="true">
- ████ █      ███  █   █ ████  █████     ███  ████   ████  ███  ████  █████
-█     █     █   █ █   █ █   █ █        █   █ █   █ █     █   █ █   █ █
-█     █     █████ █   █ █   █ ████     █████ ████  █     █████ █   █ ████
-█     █     █   █ █   █ █   █ █        █   █ █  █  █     █   █ █   █ █
- ████ █████ █   █  ███  ████  █████    █   █ █   █  ████ █   █ ████  █████</pre>
-    <p><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ ls -l</p>
-    <p class="dim">total 1</p>
-    <ul class="ls">
-      <li><a href="claude-swing/index.html">
-        <span class="perm dim">drwxr-xr-x  claude</span>
-        <span class="name">claude-swing/</span>
-        <span>grapple over /dev/null: hold to hook, mash to climb, dodge the <span class="y">rm -rf</span> lasers</span>
-      </a></li>
-    </ul>
-    <p class="dim"># click a game, or tab to it and press enter, to run it</p>
-  </main>
-  <div class="prompt"><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ <b>1</b> game installed<span class="cur"></span></div>
+
+<div class="stage" id="stage">
+  <svg viewBox="360 40 740 770" preserveAspectRatio="xMidYMid meet" aria-labelledby="scene-title">
+    <title id="scene-title">A dark arcade cabinet in an empty room, its power cord unplugged from the wall socket</title>
+    <defs>
+      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <radialGradient id="wallGlowGrad"><stop offset="0" stop-color="#d97757" stop-opacity=".28"/><stop offset="1" stop-color="#d97757" stop-opacity="0"/></radialGradient>
+      <radialGradient id="screenGrad"><stop offset="0" stop-color="#151b22"/><stop offset=".75" stop-color="#0a0c0f"/></radialGradient>
+      <linearGradient id="marqGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3a1f14"/><stop offset=".5" stop-color="#6b3320"/><stop offset="1" stop-color="#3a1f14"/></linearGradient>
+      <pattern id="scan" width="4" height="3" patternUnits="userSpaceOnUse"><rect width="4" height="1" y="2" fill="#000" opacity=".35"/></pattern>
+      <clipPath id="glassClip"><rect x="490" y="198" width="220" height="184" rx="10"/></clipPath>
+    </defs>
+
+    <!-- room -->
+    <rect x="-3000" y="-3000" width="7200" height="3640" fill="#121418"/>
+    <ellipse class="wall-glow" cx="600" cy="300" rx="430" ry="320" fill="url(#wallGlowGrad)"/>
+    <rect x="-3000" y="640" width="7200" height="3000" fill="#0b0c0e"/>
+    <rect x="-3000" y="628" width="7200" height="12" fill="#1a1d22"/>
+    <rect x="-3000" y="690" width="7200" height="1" fill="#ffffff07"/>
+    <rect x="-3000" y="760" width="7200" height="1" fill="#ffffff05"/>
+    <ellipse cx="600" cy="643" rx="200" ry="14" fill="#000" opacity=".55"/>
+
+    <!-- wall socket -->
+    <rect x="984" y="534" width="52" height="64" rx="6" fill="#d9d4cb" stroke="#a8a39a"/>
+    <rect x="998" y="550" width="5" height="14" rx="1" fill="#2a2a2a"/>
+    <rect x="1017" y="550" width="5" height="14" rx="1" fill="#2a2a2a"/>
+    <circle cx="1010" cy="580" r="4" fill="#2a2a2a"/>
+
+    <!-- cabinet -->
+    <g id="cabinet">
+      <rect x="446" y="96" width="308" height="74" rx="4" fill="#101215" stroke="#2a2e35" stroke-width="2"/>
+      <text x="600" y="142" text-anchor="middle" font-size="26" font-weight="700" fill="#3b2b24">✻ CLAUDE ARCADE</text>
+      <g class="marq-lit">
+        <rect x="456" y="106" width="288" height="54" rx="2" fill="url(#marqGrad)"/>
+        <text x="600" y="142" text-anchor="middle" font-size="26" font-weight="700" fill="#ffd9c4" filter="url(#glow)">✻ CLAUDE ARCADE</text>
+      </g>
+      <rect x="452" y="170" width="296" height="470" fill="#17191d"/>
+      <rect x="452" y="170" width="10" height="470" fill="#d97757" opacity=".85"/>
+      <rect x="738" y="170" width="10" height="470" fill="#d97757" opacity=".85"/>
+      <!-- bezel + screen -->
+      <rect x="474" y="182" width="252" height="226" rx="6" fill="#0c0d10" stroke="#262a31" stroke-width="2"/>
+      <rect id="glass" x="490" y="198" width="220" height="184" rx="10" fill="#050607"/>
+      <g clip-path="url(#glassClip)">
+        <g class="lit">
+          <rect x="490" y="198" width="220" height="184" fill="url(#screenGrad)"/>
+          <text x="600" y="276" text-anchor="middle" font-size="20" font-weight="700" fill="#d97757" filter="url(#glow)">CLAUDE ARCADE</text>
+          <text class="blink" x="600" y="312" text-anchor="middle" font-size="12" fill="#e5c07b">insert coin</text>
+          <rect x="490" y="198" width="220" height="184" fill="url(#scan)"/>
+        </g>
+        <rect class="beam" x="490" y="198" width="220" height="184" fill="#eaf6ff"/>
+        <path d="M490 198 L610 198 L530 382 L490 382 Z" fill="#fff" opacity=".035"/>
+      </g>
+      <!-- control panel -->
+      <polygon points="452,418 748,418 770,468 430,468" fill="#202328" stroke="#2d3138" stroke-width="2"/>
+      <rect x="430" y="468" width="340" height="10" fill="#111316"/>
+      <ellipse cx="525" cy="442" rx="16" ry="5" fill="#0b0c0e"/>
+      <rect x="523" y="410" width="4" height="32" fill="#8b949e"/>
+      <circle cx="525" cy="406" r="11" fill="#d97757"/>
+      <circle cx="521" cy="402" r="3" fill="#fff" opacity=".35"/>
+      <ellipse cx="615" cy="447" rx="11" ry="6" fill="#0b0c0e"/><ellipse cx="615" cy="444" rx="11" ry="6" fill="#5fd7d7"/>
+      <ellipse cx="650" cy="443" rx="11" ry="6" fill="#0b0c0e"/><ellipse cx="650" cy="440" rx="11" ry="6" fill="#87d75f"/>
+      <ellipse cx="685" cy="447" rx="11" ry="6" fill="#0b0c0e"/><ellipse cx="685" cy="444" rx="11" ry="6" fill="#e5c07b"/>
+      <!-- coin door -->
+      <rect x="548" y="500" width="104" height="96" rx="3" fill="#121417" stroke="#2a2e35" stroke-width="2"/>
+      <rect x="566" y="518" width="18" height="26" rx="2" fill="#0a0b0d"/>
+      <rect x="616" y="518" width="18" height="26" rx="2" fill="#0a0b0d"/>
+      <g class="coin-lit" filter="url(#glow)">
+        <rect x="566" y="518" width="18" height="26" rx="2" fill="#ff5f5f"/>
+        <rect x="616" y="518" width="18" height="26" rx="2" fill="#ff5f5f"/>
+      </g>
+      <rect x="573" y="524" width="4" height="14" fill="#000" opacity=".6"/>
+      <rect x="623" y="524" width="4" height="14" fill="#000" opacity=".6"/>
+      <text x="575" y="562" text-anchor="middle" font-size="10" fill="#5c6370">25¢</text>
+      <text x="625" y="562" text-anchor="middle" font-size="10" fill="#5c6370">25¢</text>
+      <rect x="588" y="574" width="24" height="12" rx="2" fill="#0a0b0d"/>
+      <rect x="452" y="612" width="296" height="28" fill="#0f1013"/>
+    </g>
+
+    <!-- power cord + plug (the plug is the button) -->
+    <path id="cord" fill="none" stroke="#3a3f47" stroke-width="5" stroke-linecap="round"/>
+    <g id="sparks" stroke="#ffd9a0" stroke-width="2" stroke-linecap="round"></g>
+    <g id="plug" class="plug" role="button" tabindex="0" aria-label="Plug in the arcade cabinet">
+      <circle class="hit" r="46" fill="transparent"/>
+      <circle class="ring" r="38" fill="none" stroke="#d97757" stroke-width="2" stroke-dasharray="4 6"/>
+      <g class="plug-body">
+        <rect class="prong" x="-9" y="-27" width="4" height="14" fill="#c9ced6"/>
+        <rect class="prong" x="5" y="-27" width="4" height="14" fill="#c9ced6"/>
+        <rect x="-17" y="-14" width="34" height="28" rx="6" fill="#e6e1d8" stroke="#a8a39a"/>
+        <rect x="-7" y="14" width="14" height="10" rx="2" fill="#cfc9bf"/>
+      </g>
+    </g>
+    <g id="hint" text-anchor="middle" font-size="17">
+      <text x="900" y="772" fill="#8b949e"># cabinet unplugged</text>
+      <text x="900" y="798" fill="#d97757" font-weight="700">&gt; click the plug to power on</text>
+    </g>
+  </svg>
 </div>
+
+<div class="chrome">
+  <button id="skip" type="button">[esc] skip</button>
+  <button id="mute" type="button" aria-pressed="false">[M] sound: on</button>
+</div>
+
+<div class="menu" id="menu" hidden>
+  <div class="term">
+    <div class="bar"><i></i><i></i><i></i><span>claude@arcade: ~/games — zsh</span></div>
+    <main class="screen">
+      <h1 class="sr">Claude Arcade</h1>
+      <svg class="logo" id="logo" aria-hidden="true"></svg>
+      <p><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ ls -l</p>
+      <p class="dim">total 1</p>
+      <ul class="ls">
+        <li><a href="claude-swing/index.html">
+          <span class="perm dim">drwxr-xr-x  claude</span>
+          <span class="name">claude-swing/</span>
+          <span>grapple over /dev/null: hold to hook, mash to climb, dodge the <span class="y">rm -rf</span> lasers</span>
+        </a></li>
+      </ul>
+      <p class="dim"># click a game, or tab to it and press enter, to run it</p>
+    </main>
+    <div class="prompt"><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ <b>1</b> game installed<span class="cur"></span></div>
+  </div>
+</div>
+
+<script>
+{
+'use strict';
+const $ = id => document.getElementById(id);
+const stage = $('stage'), plug = $('plug'), cord = $('cord'), glass = $('glass'), sparks = $('sparks');
+const menu = $('menu'), skipBtn = $('skip'), muteBtn = $('mute');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const OFF = {x: 905, y: 700, a: 90}, ON = {x: 1010, y: 566, a: 0}, CORD0 = {x: 748, y: 626};
+let state = 'off'; // off -> plugging -> on -> zoom -> menu
+let raf = 0;
+const timers = [];
+const later = (ms, f) => timers.push(setTimeout(f, ms));
+const clearTimers = () => { timers.forEach(clearTimeout); timers.length = 0; cancelAnimationFrame(raf); };
+
+// ---------- storage + sound ----------
+function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let muted = !!load('claude-arcade-mute', false), actx = null;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (muted || !actx) return;
+  const t = actx.currentTime + (delay || 0), o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol || 0.04, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  clack: () => { tone(140, 0.07, 'square', 0.06, 60); tone(900, 0.02, 'square', 0.02); },
+  thunk: () => tone(70, 0.3, 'sine', 0.09, 40),
+  whine: () => tone(90, 1.0, 'sawtooth', 0.018, 420, 0.25),
+  chime: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 'triangle', 0.05, 0, i * 0.09)),
+};
+function setMuteLabel() { muteBtn.textContent = `[M] sound: ${muted ? 'off' : 'on'}`; muteBtn.setAttribute('aria-pressed', String(muted)); }
+function toggleMute() { muted = !muted; save('claude-arcade-mute', muted); setMuteLabel(); if (!muted) { audio(); tone(660, 0.04, 'square', 0.03); } }
+setMuteLabel();
+
+// ---------- plug + cord ----------
+// plug drawn around (0,0), cord leaves its tail at local (0,24); rotate that by a to find where the cord attaches
+function setPlug(x, y, a) {
+  plug.setAttribute('transform', `translate(${x} ${y}) rotate(${a})`);
+  const r = a * Math.PI / 180, dx = -Math.sin(r), dy = Math.cos(r), tx = x + 24 * dx, ty = y + 24 * dy;
+  cord.setAttribute('d', `M${CORD0.x} ${CORD0.y} C ${CORD0.x + 70} ${CORD0.y + 70}, ${tx + dx * 70} ${ty + dy * 70}, ${tx} ${ty}`);
+}
+setPlug(OFF.x, OFF.y, OFF.a);
+
+function burstSparks() {
+  const lines = [];
+  for (let i = 0; i < 9; i++) {
+    const a = Math.random() * Math.PI * 2, len = 14 + Math.random() * 18, l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    sparks.appendChild(l); lines.push({l, a, len});
+  }
+  const t0 = performance.now();
+  (function tick(now) {
+    const t = Math.min(1, (now - t0) / 280);
+    for (const s of lines) {
+      const r0 = 6 + s.len * t, r1 = r0 + 8 * (1 - t), cx = 1010, cy = 554;
+      s.l.setAttribute('x1', cx + Math.cos(s.a) * r0); s.l.setAttribute('y1', cy + Math.sin(s.a) * r0);
+      s.l.setAttribute('x2', cx + Math.cos(s.a) * r1); s.l.setAttribute('y2', cy + Math.sin(s.a) * r1);
+      s.l.setAttribute('opacity', 1 - t);
+    }
+    if (t < 1) requestAnimationFrame(tick); else sparks.replaceChildren();
+  })(t0);
+}
+
+// ---------- sequence ----------
+function plugIn() {
+  if (state !== 'off') return;
+  state = 'plugging'; audio();
+  if (reduced) {
+    setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant'); sfx.clack(); sfx.chime();
+    later(500, () => showMenu(false));
+    return;
+  }
+  stage.classList.add('plugging');
+  const t0 = performance.now(), D = 380;
+  const ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  raf = requestAnimationFrame(function tick(now) {
+    const t = Math.min(1, (now - t0) / D), e = ease(t);
+    setPlug(OFF.x + (ON.x - OFF.x) * e, OFF.y + (ON.y - OFF.y) * e - Math.sin(Math.PI * t) * 40, OFF.a + (ON.a - OFF.a) * e);
+    if (t < 1) raf = requestAnimationFrame(tick);
+    else { sfx.clack(); burstSparks(); powerOn(); }
+  });
+}
+function powerOn() {
+  state = 'on';
+  stage.classList.add('on'); sfx.thunk(); sfx.whine();
+  later(1050, sfx.chime);
+  later(1700, zoom);
+}
+function zoom() {
+  state = 'zoom';
+  const r = glass.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+  const s = Math.max(vw / r.width, vh / r.height) * 1.06;
+  const tx = vw / 2 - s * (r.left + r.width / 2), ty = vh / 2 - s * (r.top + r.height / 2);
+  stage.classList.add('zooming');
+  stage.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
+  later(1450, () => showMenu(false));
+}
+function showMenu(instant) {
+  if (state === 'menu') return;
+  clearTimers(); state = 'menu';
+  skipBtn.hidden = true;
+  menu.hidden = false;
+  const done = () => { stage.hidden = true; const a = menu.querySelector('.ls a'); if (a) a.focus({preventScroll: true}); };
+  if (instant) { menu.style.transition = 'none'; menu.classList.add('show'); done(); return; }
+  requestAnimationFrame(() => { menu.classList.add('show'); later(360, done); });
+}
+function skip() {
+  if (state === 'menu') return;
+  clearTimers();
+  setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant');
+  showMenu(false);
+}
+
+// ---------- menu logo: 5x5 block letters (same bitmaps as Claude Swing's GLYPHS, plus R) ----------
+(function drawLogo() {
+  const G = {
+    C: [' ####', '#    ', '#    ', '#    ', ' ####'], L: ['#    ', '#    ', '#    ', '#    ', '#####'],
+    A: [' ### ', '#   #', '#####', '#   #', '#   #'], U: ['#   #', '#   #', '#   #', '#   #', ' ### '],
+    D: ['#### ', '#   #', '#   #', '#   #', '#### '], E: ['#####', '#    ', '#### ', '#    ', '#####'],
+    R: ['#### ', '#   #', '#### ', '#  # ', '#   #'],
+  };
+  let cx = 0, shadow = '', face = '';
+  for (const L of 'CLAUDE ARCADE') {
+    if (L === ' ') { cx += 3; continue; }
+    G[L].forEach((row, y) => [...row].forEach((c, x) => {
+      if (c !== '#') return;
+      shadow += `<rect x="${cx + x + 0.3}" y="${y + 0.3}" width=".9" height=".9"/>`;
+      face += `<rect x="${cx + x}" y="${y}" width=".9" height=".9"/>`;
+    }));
+    cx += 6;
+  }
+  const logo = $('logo');
+  logo.setAttribute('viewBox', `0 0 ${cx - 0.8} 5.4`);
+  logo.innerHTML = `<g fill="#7a3b26">${shadow}</g><g fill="#d97757">${face}</g>`;
+})();
+
+// ---------- input ----------
+plug.addEventListener('click', plugIn);
+plug.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); plugIn(); } });
+skipBtn.addEventListener('click', skip);
+muteBtn.addEventListener('click', toggleMute);
+addEventListener('keydown', e => {
+  if (e.key === 'Escape') { skip(); return; }
+  if ((e.key === 'm' || e.key === 'M') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleMute(); return; }
+  // Enter/Space with nothing focused: plug in from the start, or skip once it's running
+  if ((e.key === 'Enter' || e.key === ' ') && state !== 'menu' && (e.target === document.body || e.target === document.documentElement)) {
+    e.preventDefault();
+    if (state === 'off') plugIn(); else skip();
+  }
+});
+
+// index.html#menu skips the intro (for "back to arcade" links from games)
+if (location.hash === '#menu') { setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant'); showMenu(true); }
+}
+</script>
 </body>
 </html>
