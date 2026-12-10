@@ -127,7 +127,7 @@ function reset(lvl) {
   p = {x: 90, y: 230, vx: 0, vy: 0, rope: null, spin: 0, lastNode: null, lastGrabbed: null, lastRelease: -9, stuck: 0, reel: false, reelT: 0, reelWall: null, immune: 0};
   cheatRun = cheat; gameT = 0; lvlShown = lvl; lvlMsgT = 0;
   score = 0; lastM = 0; combo = 0; mult = 1; multPop = 0; airT = 0; pw = {sudo: false, range: 0, nice: 0}; range = BASE_RANGE;
-  nodes = [{x: 230, y: 110}]; walls = []; tramps = [{x: 120, w: 80, sq: 0}]; lasers = []; tokens = []; pups = []; trail = []; parts = []; floats = [];
+  nodes = [{x: 230, y: 110}]; walls = []; tramps = [{x: 50, w: 80, sq: 0}]; lasers = []; tokens = []; pups = []; trail = []; parts = []; floats = [];
   camX = 0; genX = 230; maxX = p.x; target = null; deadT = 0; shake = 0;
   generate();
 }
