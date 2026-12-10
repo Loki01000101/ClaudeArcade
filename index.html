@@ -66,7 +66,7 @@ function resize() {
 }
 const ro = new ResizeObserver(resize); ro.observe(screen); resize();
 
-let state = 'menu', menuSel = 0, menuT = 0, uiHits = [], mouse = null, mode = 'endless', startLvl = 1, offPx = 0;
+let state = 'menu', menuSel = 0, menuT = 0, uiHits = [], mouse = null, mode = 'endless', startLvl = 1, menuLvl = 1, offPx = 0; // startLvl: this run's start; menuLvl: level picked in the menu
 let p, nodes, walls, tramps, lasers, tokens, pups, parts = [], floats = [], camX, genX, trail, target, maxX, deadT, gameT;
 let lvlShown, lvlMsgT, score, lastM, combo, mult, multPop, airT, pw, range = BASE_RANGE, shake = 0, lastRank = -1;
 let cheat = false, cheatRun = false, keyBuf = '', held = false;
@@ -244,14 +244,14 @@ function breakCombo() { if (combo) { combo = 0; setMult(); } }
 const READY = 3;
 let readyT = 0, readyHoldT = -1; // readyHoldT: how long a fresh press during the countdown has been held (-1 = none)
 function begin(m, lvl) { mode = m; reset(lvl); state = 'ready'; readyT = READY; readyHoldT = -1; held = true; }
-function toMenu() { const keep = startLvl; release(); reset(1); startLvl = keep; state = 'menu'; menuT = 0; }
+function toMenu() { release(); reset(1); state = 'menu'; menuT = 0; }
 function pause() { if (state === 'play') { release(); state = 'paused'; } }
 function resume() { state = 'play'; }
-function changeLvl(dlt) { menuSel = 1; startLvl = Math.max(1, Math.min(10, startLvl + dlt)); sfx.menu(); }
+function changeLvl(dlt) { menuSel = 1; menuLvl = Math.max(1, Math.min(10, menuLvl + dlt)); sfx.menu(); }
 function activate(i) {
   sfx.menu();
   if (i === 0) begin('endless', 1);
-  else if (i === 1) begin('level', startLvl);
+  else if (i === 1) begin('level', menuLvl);
   else if (i === 2) state = 'scores';
   else toggleMute();
 }
@@ -659,12 +659,12 @@ function drawMenu(time) {
       if (hl) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax - 18, y - 16, 36, 32); }
       if (hr) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax + 50, y - 16, 36, 32); }
       text('◀', ax, y, hl ? '#fff' : sel ? C.orange : C.dim, 18, 'center');
-      text(String(startLvl).padStart(2), ax + 34, y, sel ? '#fff' : C.ink, 18, 'center', 0, true);
+      text(String(menuLvl).padStart(2), ax + 34, y, sel ? '#fff' : C.ink, 18, 'center', 0, true);
       text('▶', ax + 68, y, hr ? '#fff' : sel ? C.orange : C.dim, 18, 'center');
       uiHits.push({x: ax - 18, y, w: 36, h: 32, act: () => changeLvl(-1)}, {x: ax + 50, y, w: 36, h: 32, act: () => changeLvl(1)});
     }
   });
-  const desc = ['the classic run: start easy, it never ends', `start at difficulty lvl ${startLvl} (${(startLvl - 1) * 500}m in)`, 'cat ~/.claude_swing_history', 'retro beeps, toggle any time with M'][menuSel];
+  const desc = ['the classic run: start easy, it never ends', `start at difficulty lvl ${menuLvl} (${(menuLvl - 1) * 500}m in)`, 'cat ~/.claude_swing_history', 'retro beeps, toggle any time with M'][menuSel];
   text(desc, cx, y0 + 4 * 36 + 8, C.dim, 13, 'center');
   text(`best endless: ${best} pts`, cx, y0 + 4 * 36 + 34, C.yellow, 13, 'center');
   text('↑↓ select · ←→ level · space / click to run · mash to climb · P pause', cx, WH - 24, '#8b949e', 12, 'center');
