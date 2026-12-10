@@ -1,0 +1,782 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Swing</title>
+<meta name="claude:search" content="A side-scrolling grappling game drawn inside a terminal window, with an endless mode and a level select. Hold space, click or touch to throw a rope at the nearest node and swing the orange star forward, tap fast to climb, chain grabs for combo multipliers, collect { } tokens and sudo, --range and nice power-ups, and dodge walls, moving walls, crumbling nodes and rm -rf lasers above the /dev/null floor. Looks like a retro ASCII console game with scanlines, sound and a local top-5 score history.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful hacker toy, terse terminal copy
+   IDEA: a game running inside a terminal emulator window
+   PICTURE: the canvas itself: ASCII walls, [o] nodes, a swinging orange ✻
+   COLOUR and TYPE: near-black console, Claude orange, cyan nodes, green springs; JetBrains Mono
+   LAYOUT: one centered window, title bar, game, prompt line */
+:root{color-scheme:light dark;--bg:light-dark(#cfd4da,#050607);--ink:light-dark(#1b1e22,#c9d1d9)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;overflow-x:clip;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+.term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
+.bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
+.bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+.bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen{position:relative;height:clamp(300px,64vh,600px);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
+.prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
+.cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.cur{animation:none}}
+@media(max-width:600px){.prompt{font-size:13px}.bar span{margin-right:0}}
+</style>
+</head>
+<body>
+<div class="term">
+  <div class="bar"><i></i><i></i><i></i><span>claude@swing: ~/games — zsh</span></div>
+  <div class="screen" id="screen"><canvas id="c"></canvas></div>
+  <div class="prompt"><span class="u">claude@swing</span>:<span class="p">~</span>$ score <b id="score">0</b> · <b id="dist">0</b>m · lvl <b id="lvl">1</b> · <b id="mult">x1</b> · best <b id="best">0</b><span class="cur"></span></div>
+</div>
+<script>
+{
+// ---------- constants & state ----------
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), screen = document.getElementById('screen');
+const $ = id => document.getElementById(id);
+const hud = {score: $('score'), dist: $('dist'), lvl: $('lvl'), mult: $('mult'), best: $('best')}, hudCache = {};
+const WH = 540, FLOOR = 500, R = 10, CEIL = 8;
+const G = 1500, BOOST = 260, MAXV = 1150, BASE_RANGE = 340, BIG_RANGE = 480;
+const CLIMB = 26, STUCK_WAIT = 1;
+const C = {bg:'#0d0f12', grid:'#ffffff0b', ink:'#c9d1d9', dim:'#5c6370', orange:'#d97757', cyan:'#5fd7d7', green:'#87d75f', red:'#ff5f5f', wall:'#4b525c', yellow:'#e5c07b', magenta:'#c678dd'};
+const FONT = '"JetBrains Mono",ui-monospace,Consolas,monospace';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PUPS = {sudo: {label: '[sudo]', msg: 'sudo: shield armed'}, range: {label: '[--range]', msg: '--range: long rope 10s'}, nice: {label: '[nice]', msg: 'nice: slow-mo 5s'}};
+
+let scale = 1, dpr = 1, viewW = 1000;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = screen.clientWidth, h = screen.clientHeight;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  scale = h / WH; viewW = w / scale;
+}
+const ro = new ResizeObserver(resize); ro.observe(screen); resize();
+
+let state = 'menu', menuSel = 0, menuT = 0, uiHits = [], mouse = null, mode = 'endless', startLvl = 1, offPx = 0;
+let p, nodes, walls, tramps, lasers, tokens, pups, parts = [], floats = [], camX, genX, trail, target, maxX, deadT, gameT;
+let lvlShown, lvlMsgT, score, lastM, combo, mult, multPop, airT, pw, range = BASE_RANGE, shake = 0, lastRank = -1;
+let cheat = false, cheatRun = false, keyBuf = '', held = false;
+
+// ---------- storage ----------
+function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let best = +load('claude-swing-best', 0) || 0, muted = !!load('claude-swing-mute', false), top5 = load('claude-swing-top', []);
+if (!Array.isArray(top5)) top5 = [];
+
+// ---------- audio ----------
+let actx = null;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (muted || !actx) return;
+  const t = actx.currentTime + (delay || 0), o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol || 0.04, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  grab: c => tone(330 * Math.pow(1.05, Math.min(c, 24)), 0.07, 'square', 0.035),
+  climb: () => tone(540, 0.04, 'triangle', 0.045),
+  bounce: () => tone(200, 0.18, 'square', 0.045, 720),
+  thud: () => tone(110, 0.08, 'square', 0.04, 70),
+  token: () => { tone(880, 0.06, 'square', 0.035); tone(1320, 0.09, 'square', 0.035, 0, 0.06); },
+  pup: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.08, 'square', 0.035, 0, i * 0.06)),
+  lvl: () => [392, 523, 659, 784].forEach((f, i) => tone(f, 0.1, 'triangle', 0.05, 0, i * 0.08)),
+  mult: () => tone(784, 0.14, 'triangle', 0.05, 1175),
+  zap: () => tone(95, 0.18, 'sawtooth', 0.02, 75),
+  shield: () => tone(300, 0.3, 'triangle', 0.06, 900),
+  crumble: () => tone(170, 0.22, 'sawtooth', 0.035, 60),
+  die: () => tone(440, 0.6, 'sawtooth', 0.06, 55),
+  menu: () => tone(660, 0.03, 'square', 0.03),
+};
+function toggleMute() { muted = !muted; save('claude-swing-mute', muted); if (!muted) { audio(); sfx.menu(); } }
+
+// ---------- helpers ----------
+function rnd(a, b) { return a + Math.random() * (b - a); }
+function diff(x) { return 1 - Math.exp(-(x / 10) / 2500); }
+function lerp(a, b, t) { return a + (b - a) * Math.max(0, Math.min(1, t)); }
+function metres() { return Math.max(0, Math.floor((maxX - 90) / 10)); }
+function curLvl() { return startLvl + Math.floor(metres() / 500); }
+function burst(x, y, n, col, ch, pow) {
+  for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(80, pow || 320); parts.push({x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 120, life: rnd(0.4, 0.8), col, ch: ch || (Math.random() < 0.5 ? '*' : '·')}); }
+}
+function float(x, y, txt, col) { floats.push({x, y, txt, col, life: 1.2}); }
+function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
+// ---------- world ----------
+function reset(lvl) {
+  startLvl = lvl; offPx = (lvl - 1) * 5000;
+  p = {x: 90, y: 230, vx: 0, vy: 0, rope: null, spin: 0, lastNode: null, lastGrabbed: null, lastRelease: -9, stuck: 0, reel: false, reelT: 0, reelWall: null, immune: 0};
+  cheatRun = cheat; gameT = 0; lvlShown = lvl; lvlMsgT = 0;
+  score = 0; lastM = 0; combo = 0; mult = 1; multPop = 0; airT = 0; pw = {sudo: false, range: 0, nice: 0}; range = BASE_RANGE;
+  nodes = [{x: 230, y: 110}]; walls = []; tramps = [{x: 120, w: 80, sq: 0}]; lasers = []; tokens = []; pups = []; trail = []; parts = []; floats = [];
+  camX = 0; genX = 230; maxX = p.x; target = null; deadT = 0; shake = 0;
+  generate();
+}
+
+function generate() {
+  while (genX < camX + viewW + 500) {
+    const easy = genX < 600, d = diff(easy ? genX : genX + offPx);
+    const nx = genX + Math.min(320, rnd(lerp(185, 260, d), lerp(250, 320, d)));
+    const ny = rnd(lerp(70, 45, d), lerp(230, 290, d));
+    const mx = (genX + nx) / 2;
+    const node = {x: nx, y: ny};
+    if (d > 0.25 && Math.random() < lerp(0, 0.35, (d - 0.25) / 0.55)) {
+      node.amp = rnd(25, 45); node.ph = rnd(0, 7);
+      node.by = Math.max(30 + node.amp, Math.min(310 - node.amp, ny));
+    } else if (d > 0.35 && Math.random() < lerp(0, 0.25, (d - 0.35) / 0.45)) node.crumble = true;
+    let wall = false, floorWall = false, laser = false;
+    if (genX > (offPx ? 600 : 900) && Math.random() < lerp(0.2, 0.6, d)) {
+      wall = true;
+      const w = Math.round(rnd(36, lerp(36, 72, d))), x = mx - w / 2, r = Math.random();
+      const moving = d > 0.3 && Math.random() < lerp(0, 0.4, (d - 0.3) / 0.5);
+      if (d > 0.45 && r < 0.3) {
+        const gap = lerp(170, 120, (d - 0.45) / 0.55), c = rnd(110, 380 - gap);
+        walls.push({x, y: 0, w, h: c}, {x, y: c + gap, w, h: FLOOR - c - gap});
+        floorWall = true;
+      } else if (r < 0.65) {
+        floorWall = true;
+        const top = rnd(lerp(330, 230, d), lerp(390, 300, d)), wo = {x, y: top, w, h: FLOOR - top};
+        if (moving) { wo.base = top; wo.amp = Math.min(rnd(40, 70), top - 150); wo.ph = rnd(0, 7); }
+        walls.push(wo);
+      } else {
+        const h = rnd(lerp(95, 190, d), lerp(150, 240, d)), wo = {x, y: 0, w, h};
+        if (moving) { wo.base = h; wo.amp = Math.min(rnd(40, 70), 330 - h, h - 40); wo.ph = rnd(0, 7); }
+        walls.push(wo);
+      }
+    } else if (!easy && d > 0.4 && Math.random() < lerp(0, 0.3, (d - 0.4) / 0.4)) {
+      lasers.push({x: mx, ph: rnd(0, 2.5), was: false});
+      laser = true;
+    }
+    if (!floorWall && !laser && Math.random() < (genX < 1500 && !offPx ? 0.7 : lerp(0.42, 0.12, d))) {
+      const tw = lerp(70, 46, d);
+      tramps.push({x: mx + rnd(-40, 40) - tw / 2, w: tw, sq: 0});
+    }
+    if (!wall && !laser) {
+      if (Math.random() < 0.35) tokens.push({x: mx + rnd(-30, 30), y: rnd(200, 320), ph: rnd(0, 7)});
+      else if (genX > 1200 && pups.length === 0 && Math.random() < 0.07) pups.push({x: mx, y: rnd(150, 300), kind: ['sudo', 'range', 'nice'][Math.floor(Math.random() * 3)]});
+    }
+    nodes.push(node);
+    genX = nx;
+  }
+  const cut = camX - 250;
+  nodes = nodes.filter(n => n.x > cut);
+  walls = walls.filter(w => w.x + w.w > cut);
+  tramps = tramps.filter(t => t.x + t.w > cut);
+  lasers = lasers.filter(l => l.x > cut);
+  tokens = tokens.filter(t => t.x > cut && !t.got);
+  pups = pups.filter(u => u.x > cut);
+}
+
+function laserState(l) { const t = (gameT + l.ph) % 2.5; return t < 1.1 ? 'on' : t > 2.1 ? 'warn' : 'off'; }
+function usable(n) { return !(n.crumble && n.grabT !== undefined); }
+
+function findTarget() {
+  let bestN = null, bestS = Infinity;
+  for (const n of nodes) {
+    if (n.x < p.x - 30 || (n === p.lastNode && n.x < p.x) || !usable(n)) continue;
+    const dist = Math.hypot(n.x - p.x, n.y - p.y);
+    if (dist > range || dist < 20) continue;
+    const s = dist - (n.x - p.x) * 0.4;
+    if (s < bestS) { bestS = s; bestN = n; }
+  }
+  return bestN;
+}
+
+// ---------- input ----------
+function press() {
+  if (held) return; held = true;
+  if (state === 'dead') { if (deadT > 0.4) begin(mode, startLvl); return; }
+  if (state === 'play') grab();
+}
+function release() {
+  held = false; readyHoldT = -1;
+  if (p && p.rope) { p.lastNode = p.rope.n; p.lastL = Math.min(p.rope.L, p.rope.goal); p.lastRelease = gameT; p.rope = null; }
+  if (p) { p.reel = false; p.stuck = 0; }
+}
+function grab() {
+  let t = findTarget();
+  // mashing re-hooks the node just released, so repeated taps climb it
+  const ln = p.lastNode;
+  const rehook = ln && ln.x > p.x && gameT - p.lastRelease < 0.3 && nodes.includes(ln) && usable(ln) && Math.hypot(ln.x - p.x, ln.y - p.y) < range;
+  if (rehook) t = ln;
+  p.reel = false; p.stuck = 0;
+  if (!t) return;
+  const dist = Math.hypot(t.x - p.x, t.y - p.y);
+  // rope memory: a quick re-grab reuses the old length, so height lost while falling between taps comes back
+  const baseL = rehook && p.lastL ? Math.min(dist, p.lastL) : dist;
+  p.rope = {n: t, L: dist, goal: Math.max(30, baseL - CLIMB), rate: rehook ? 480 : 220};
+  if (t.crumble && t.grabT === undefined) t.grabT = gameT;
+  airT = 0;
+  if (t !== p.lastGrabbed) { combo++; p.lastGrabbed = t; setMult(); sfx.grab(combo); }
+  else sfx.climb();
+}
+function setMult() {
+  const m = Math.min(4, 1 + Math.floor(combo / 6));
+  if (m > mult) { multPop = 1; sfx.mult(); float(p.x, p.y - 34, `combo x${m}`, C.yellow); }
+  mult = m;
+}
+function breakCombo() { if (combo) { combo = 0; setMult(); } }
+
+const READY = 3;
+let readyT = 0, readyHoldT = -1; // readyHoldT: how long a fresh press during the countdown has been held (-1 = none)
+function begin(m, lvl) { mode = m; reset(lvl); state = 'ready'; readyT = READY; readyHoldT = -1; held = true; }
+function toMenu() { const keep = startLvl; release(); reset(1); startLvl = keep; state = 'menu'; menuT = 0; }
+function pause() { if (state === 'play') { release(); state = 'paused'; } }
+function resume() { state = 'play'; }
+function changeLvl(dlt) { menuSel = 1; startLvl = Math.max(1, Math.min(10, startLvl + dlt)); sfx.menu(); }
+function activate(i) {
+  sfx.menu();
+  if (i === 0) begin('endless', 1);
+  else if (i === 1) begin('level', startLvl);
+  else if (i === 2) state = 'scores';
+  else toggleMute();
+}
+
+const GRAB = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
+addEventListener('keydown', e => {
+  audio();
+  const k = e.code;
+  if (/^[0-9]$/.test(e.key)) {
+    keyBuf = (keyBuf + e.key).slice(-4);
+    if (keyBuf === '4924') { cheat = !cheat; keyBuf = ''; sfx.pup(); }
+  }
+  if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault();
+  if (state === 'menu') {
+    if (e.repeat && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
+    if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + 3) % 4; sfx.menu(); }
+    else if (k === 'ArrowDown' || k === 'KeyS') { menuSel = (menuSel + 1) % 4; sfx.menu(); }
+    else if (k === 'ArrowLeft' || k === 'KeyA') changeLvl(-1);
+    else if (k === 'ArrowRight' || k === 'KeyD') changeLvl(1);
+    else if (k === 'Space' || k === 'Enter') activate(menuSel);
+    else if (k === 'KeyM') toggleMute();
+    return;
+  }
+  if (state === 'scores') { if (['Escape', 'Space', 'Enter', 'Backspace', 'KeyQ'].includes(k)) { state = 'menu'; sfx.menu(); } return; }
+  if (state === 'paused') { if (k === 'KeyP' || k === 'Escape' || k === 'Space') resume(); else if (k === 'KeyQ') toMenu(); return; }
+  if (state === 'dead') { if (k === 'Escape' || k === 'KeyM' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) press(); return; }
+  if (state === 'ready') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (GRAB.includes(k) && !e.repeat) { held = true; readyHoldT = 0; } return; }
+  if (state === 'play') {
+    if (k === 'KeyP' || k === 'Escape') { pause(); return; }
+    if (k === 'KeyM') { toggleMute(); return; }
+    if (GRAB.includes(k) && !e.repeat) press();
+  }
+});
+addEventListener('keyup', e => { if (GRAB.includes(e.code)) release(); });
+screen.addEventListener('pointerdown', e => {
+  e.preventDefault(); audio();
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / scale, y = (e.clientY - r.top) / scale;
+  mouse = {x, y};
+  const h = hitAt(x, y);
+  if (h) { h.act(); return; }
+  if (state === 'menu') {
+    return;
+  }
+  if (state === 'scores') { state = 'menu'; sfx.menu(); return; }
+  if (state === 'paused') { resume(); return; }
+  if (state === 'ready') { held = true; readyHoldT = 0; return; }
+  press();
+});
+function hitAt(x, y) { for (const h of uiHits) if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; return null; }
+screen.addEventListener('pointermove', e => {
+  const r = cv.getBoundingClientRect(); mouse = {x: (e.clientX - r.left) / scale, y: (e.clientY - r.top) / scale};
+  const h = hitAt(mouse.x, mouse.y);
+  if (h && h.row !== undefined && h.row !== menuSel && state === 'menu') { menuSel = h.row; sfx.menu(); }
+  screen.style.cursor = h ? 'pointer' : state === 'play' ? 'crosshair' : 'default';
+});
+screen.addEventListener('pointerleave', () => { mouse = null; });
+addEventListener('pointerup', release);
+addEventListener('pointercancel', release);
+addEventListener('blur', () => { release(); pause(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+// ---------- physics ----------
+function collideRect(w) {
+  const cx = Math.max(w.x, Math.min(p.x, w.x + w.w));
+  const cy = Math.max(w.y, Math.min(p.y, w.y + w.h));
+  let dx = p.x - cx, dy = p.y - cy, d = Math.hypot(dx, dy);
+  if (d >= R) return 0;
+  let nx, ny;
+  if (d === 0) {
+    const l = p.x - w.x, r = w.x + w.w - p.x, t = p.y - w.y, b = w.y + w.h - p.y, m = Math.min(l, r, t, b);
+    nx = m === l ? -1 : m === r ? 1 : 0; ny = m === t ? -1 : m === b && nx === 0 ? 1 : 0;
+    if (nx === 0 && ny === 0) ny = -1;
+    p.x = nx ? (nx < 0 ? w.x - R : w.x + w.w + R) : p.x;
+    p.y = ny ? (ny < 0 ? w.y - R : w.y + w.h + R) : p.y;
+  } else {
+    nx = dx / d; ny = dy / d;
+    p.x = cx + nx * R; p.y = cy + ny * R;
+  }
+  const vn = p.vx * nx + p.vy * ny;
+  if (vn < 0) {
+    if (-vn > 250) { shake = Math.max(shake, Math.min(8, -vn / 80)); sfx.thud(); }
+    p.vx -= 1.2 * vn * nx; p.vy -= 1.2 * vn * ny;
+  }
+  return Math.abs(nx) > 0.5 ? 2 : 1;
+}
+
+function bounceUp(strength) { p.y = FLOOR - 12 - R; p.vy = -Math.min(1100, Math.max(strength, p.vy * 1.08)); }
+
+function step(dt) {
+  gameT += dt;
+  for (const n of nodes) if (n.amp) n.y = n.by + Math.sin(gameT * 1.6 + n.ph) * n.amp;
+  for (const w of walls) if (w.amp) {
+    const o = Math.sin(gameT * 1.3 + w.ph) * w.amp;
+    if (w.y > 0) { w.y = w.base + o; w.h = FLOOR - w.y; } else w.h = w.base + o;
+  }
+  for (let i = nodes.length - 1; i >= 0; i--) {
+    const n = nodes[i];
+    if (n.crumble && n.grabT !== undefined && gameT - n.grabT > 1) {
+      nodes.splice(i, 1); burst(n.x, n.y, 10, C.cyan, '.', 200); sfx.crumble();
+      if (p.rope && p.rope.n === n) { p.rope = null; p.reel = false; }
+      if (p.lastNode === n) p.lastNode = null;
+    }
+  }
+
+  p.vy += G * dt;
+  const rope = p.rope;
+  if (rope) {
+    const dx = p.x - rope.n.x, dy = p.y - rope.n.y, d = Math.hypot(dx, dy) || 1;
+    let tx = -dy / d, ty = dx / d;
+    if (tx * p.vx + ty * p.vy < 0) { tx = -tx; ty = -ty; }
+    if (Math.hypot(p.vx, p.vy) < MAXV * 0.8 && d >= rope.L - 2) { p.vx += tx * BOOST * dt; p.vy += ty * BOOST * dt; }
+  }
+  p.vx *= 0.9995;
+  const sp = Math.hypot(p.vx, p.vy);
+  if (sp > MAXV) { p.vx *= MAXV / sp; p.vy *= MAXV / sp; }
+  p.x += p.vx * dt; p.y += p.vy * dt;
+  if (rope && rope.L > rope.goal) rope.L = Math.max(rope.goal, rope.L - rope.rate * dt);
+  if (rope && p.reel) { rope.L = Math.max(40, rope.L - 280 * dt); rope.goal = Math.min(rope.goal, rope.L); }
+  if (rope) {
+    const dx = p.x - rope.n.x, dy = p.y - rope.n.y, d = Math.hypot(dx, dy);
+    if (d > rope.L) {
+      const rx = dx / d, ry = dy / d;
+      p.x = rope.n.x + rx * rope.L; p.y = rope.n.y + ry * rope.L;
+      const vr = p.vx * rx + p.vy * ry;
+      if (vr > 0) { p.vx -= vr * rx; p.vy -= vr * ry; }
+    }
+  }
+
+  let touching = null, hitAny = false;
+  for (const w of walls) { const r = collideRect(w); if (r) hitAny = true; if (r === 2) touching = w; }
+  if (hitAny) breakCombo();
+  if (p.rope) {
+    if (p.reel) {
+      // auto-reel: keep winding until fully over (or past) the wall, then nudge toward the node
+      p.reelT += dt;
+      const w = p.reelWall;
+      const cleared = w.y > 0 ? p.y + R <= w.y - 2 : p.y - R >= w.y + w.h + 2;
+      if (cleared || p.x - R > w.x + w.w) {
+        p.reel = false; p.stuck = 0;
+        const dir = Math.sign(p.rope.n.x - p.x) || 1;
+        p.vx += dir * 220; if (w.y > 0) p.vy = Math.min(p.vy, -120);
+      } else if (p.reelT > 2.5 || (p.rope.L <= 40 && touching)) { p.rope = null; p.reel = false; p.stuck = 0; }
+    } else if (touching && Math.hypot(p.vx, p.vy) < 60) {
+      p.stuck += dt;
+      if (p.stuck >= STUCK_WAIT) { p.reel = true; p.reelT = 0; p.reelWall = touching; }
+    } else p.stuck = 0;
+  }
+  if (p.y < CEIL + R) { p.y = CEIL + R; if (p.vy < 0) p.vy = 0; }
+  if (p.x < camX + R) { p.x = camX + R; if (p.vx < 0) p.vx = 0; }
+  if (!p.rope) { airT += dt; if (airT > 1.5) breakCombo(); } else airT = 0;
+  if (cheat) cheatRun = true;
+
+  // lasers
+  for (const l of lasers) {
+    if (laserState(l) === 'on' && Math.abs(p.x - l.x) < R + 3 && gameT > p.immune) {
+      if (cheat) {
+        const side = p.vx > 0 ? -1 : 1;
+        p.x = l.x + side * (R + 4); p.vx = side * Math.max(Math.abs(p.vx) * 0.9, 320); p.vy = Math.min(p.vy, -150);
+        burst(p.x, p.y, 8, C.green); sfx.bounce(); breakCombo();
+      } else if (pw.sudo) { pw.sudo = false; p.immune = gameT + 0.8; sfx.shield(); float(p.x, p.y - 30, 'sudo: saved', C.cyan); }
+      else { die(); return; }
+    }
+  }
+
+  // floor, trampolines, shield, cheat floor
+  if (p.vy > 0 && p.y + R >= FLOOR - 12) {
+    let hit = false;
+    for (const t of tramps) {
+      if (p.x > t.x - 4 && p.x < t.x + t.w + 4) {
+        bounceUp(780); p.vx *= 0.8; t.sq = 1; hit = true;
+        burst(p.x, FLOOR - 14, 10, C.green); sfx.bounce();
+        break;
+      }
+    }
+    if (!hit && p.y + R >= FLOOR - 2) {
+      if (cheat) { bounceUp(780); burst(p.x, FLOOR - 4, 6, C.green); sfx.bounce(); hit = true; }
+      else if (pw.sudo) { pw.sudo = false; bounceUp(950); sfx.shield(); float(p.x, p.y - 30, 'sudo: saved', C.cyan); hit = true; }
+    }
+    if (hit) breakCombo();
+  }
+
+  // pickups
+  for (const t of tokens) {
+    if (!t.got && Math.hypot(t.x - p.x, t.y - p.y) < 22) {
+      t.got = true; const pts = 25 * mult; score += pts;
+      float(t.x, t.y - 16, `+${pts}`, C.yellow); burst(t.x, t.y, 6, C.yellow, '·', 180); sfx.token();
+    }
+  }
+  for (let i = pups.length - 1; i >= 0; i--) {
+    const u = pups[i];
+    if (Math.hypot(u.x - p.x, u.y - p.y) < 28) {
+      pups.splice(i, 1);
+      if (u.kind === 'sudo') pw.sudo = true; else if (u.kind === 'range') pw.range = 10; else pw.nice = 5;
+      float(u.x, u.y - 20, PUPS[u.kind].msg, C.magenta); burst(u.x, u.y, 12, C.magenta); sfx.pup();
+    }
+  }
+  if (p.y > FLOOR + 4) die();
+  p.spin += p.vx * dt * 0.02;
+}
+
+function die() {
+  if (state !== 'play') return;
+  state = 'dead'; deadT = 0; p.rope = null; target = null; shake = 12; lastRank = -1;
+  sfx.die(); burst(p.x, Math.min(p.y, FLOOR), 18, C.red, '#', 380);
+  if (!cheatRun) {
+    const e = {score, dist: metres(), lvl: curLvl(), start: startLvl, mode, date: today()};
+    top5.push(e); top5.sort((a, b) => b.score - a.score); top5 = top5.slice(0, 5);
+    lastRank = top5.indexOf(e); save('claude-swing-top', top5);
+    if (mode === 'endless' && score > best) { best = score; save('claude-swing-best', best); }
+  }
+}
+
+// ---------- drawing ----------
+function text(s, x, y, col, size, align, glow, bold) {
+  ctx.font = `${bold ? '700 ' : ''}${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = align || 'left';
+  if (glow) { ctx.shadowColor = col; ctx.shadowBlur = glow; }
+  ctx.fillText(s, x, y);
+  if (glow) ctx.shadowBlur = 0;
+}
+function box(x, y, w, h) { ctx.fillStyle = '#0d0f12ee'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = '#ffffff22'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); }
+function hovered(x, y, w, h) { return mouse && mouse.x >= x && mouse.x <= x + w && Math.abs(mouse.y - y) <= h / 2; }
+function button(label, x, y, act, align, size, col) {
+  size = size || 14; ctx.font = `700 ${size}px ${FONT}`;
+  const w = ctx.measureText(label).width + 22, h = size + 16;
+  const bx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  const hov = hovered(bx, y, w, h);
+  if (hov) { ctx.fillStyle = '#d9775726'; ctx.fillRect(bx, y - h / 2, w, h); ctx.strokeStyle = C.orange; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, y - h / 2 + 0.5, w - 1, h - 1); }
+  text(label, bx + w / 2, y, hov ? '#ffffff' : (col || C.ink), size, 'center', hov ? 8 : 0, true);
+  uiHits.push({x: bx, y, w, h, act});
+}
+function buttonPair(a, b, cx, y, size) { button(a[0], cx - 8, y, a[1], 'right', size, a[2]); button(b[0], cx + 8, y, b[1], 'left', size, b[2]); }
+function bar(f) { const n = Math.round(Math.max(0, Math.min(1, f)) * 10); return '█'.repeat(n) + '░'.repeat(10 - n); }
+function scoreLine(e, i) { return `${String(i + 1).padStart(2)}  ${e.date}  ${String(e.score).padStart(6)}pts  ${String(e.dist).padStart(5)}m  lvl ${String(e.lvl).padEnd(2)}  ${e.mode === 'endless' ? 'endless' : 'L' + e.start + '+'}`; }
+
+function drawWorld(time) {
+  ctx.font = `14px ${FONT}`; ctx.fillStyle = C.dim; ctx.textAlign = 'left';
+  const sx = Math.floor(camX / 8.4) * 8.4;
+  ctx.fillText('─'.repeat(Math.ceil(viewW / 8.4) + 2), sx, CEIL - 2);
+  // floor: /dev/null (green and bouncy with the cheat on)
+  const lava = cheat ? '#87d75f' : '#ff5f5f';
+  ctx.fillStyle = lava + '55';
+  const wave = Math.floor(time * 4) % 2;
+  ctx.fillText((wave ? '~^' : '^~').repeat(Math.ceil(viewW / 16.8) + 2), sx, FLOOR + 10);
+  ctx.fillStyle = lava + '33';
+  ctx.fillText('~^'.repeat(Math.ceil(viewW / 16.8) + 2), sx - 4.2, FLOOR + 26);
+  for (let lx = Math.floor(camX / 600) * 600 + 200; lx < camX + viewW; lx += 600) text(cheat ? '/dev/bounce' : '/dev/null', lx, FLOOR + 22, lava + '88', 12, 'left');
+
+  // lasers
+  for (const l of lasers) {
+    if (l.x < camX - 20 || l.x > camX + viewW + 20) continue;
+    const st = laserState(l), lc = cheat ? C.green : C.red;
+    text('▼', l.x, CEIL + 12, lc, 16, 'center', 6);
+    text(cheat ? 'bounce' : 'rm -rf', l.x, CEIL + 28, lc + 'aa', 11, 'center');
+    if (st === 'on') {
+      ctx.fillStyle = lc; ctx.shadowColor = lc; ctx.shadowBlur = 16;
+      ctx.fillRect(l.x - 2, CEIL + 36, 4, FLOOR - CEIL - 36);
+      ctx.shadowBlur = 0; ctx.fillStyle = cheat ? '#e0ffd0' : '#ffd0d0'; ctx.fillRect(l.x - 0.75, CEIL + 36, 1.5, FLOOR - CEIL - 36);
+    } else {
+      ctx.fillStyle = lc + (st === 'warn' && Math.floor(time * 16) % 2 ? '88' : '1c');
+      for (let y = CEIL + 40; y < FLOOR; y += 10) ctx.fillRect(l.x - 1, y, 2, 4);
+    }
+  }
+
+  // walls
+  for (const w of walls) {
+    if (w.x > camX + viewW || w.x + w.w < camX) continue;
+    ctx.fillStyle = '#1b1f25'; ctx.fillRect(w.x, w.y, w.w, w.h);
+    ctx.save(); ctx.beginPath(); ctx.rect(w.x, w.y, w.w, w.h); ctx.clip();
+    ctx.font = `16px ${FONT}`; ctx.fillStyle = w.amp ? '#5d6675' : C.wall; ctx.textAlign = 'left';
+    const row = '▓'.repeat(Math.ceil(w.w / 9.6) + 1);
+    for (let yy = w.y + 8; yy < w.y + w.h + 10; yy += 16) ctx.fillText(row, w.x - 1, yy);
+    ctx.restore();
+    ctx.fillStyle = w.amp ? C.yellow : '#8b949e';
+    ctx.fillRect(w.x, w.y === 0 ? w.h - 2 : w.y, w.w, 2);
+  }
+
+  // trampolines
+  for (const t of tramps) {
+    if (t.x > camX + viewW || t.x + t.w < camX) continue;
+    t.sq = Math.max(0, t.sq - 0.05);
+    const s = Math.sin(t.sq * Math.PI) * 6;
+    ctx.strokeStyle = C.green; ctx.lineWidth = 2; ctx.shadowColor = C.green; ctx.shadowBlur = 8;
+    ctx.beginPath(); ctx.moveTo(t.x, FLOOR - 16); ctx.quadraticCurveTo(t.x + t.w / 2, FLOOR - 10 + s * 1.5, t.x + t.w, FLOOR - 16); ctx.stroke();
+    ctx.shadowBlur = 0;
+    text('\\', t.x - 2, FLOOR - 7, C.green, 16, 'center');
+    text('/', t.x + t.w + 2, FLOOR - 7, C.green, 16, 'center');
+    text('^'.repeat(Math.round(t.w / 12)), t.x + t.w / 2, FLOOR - 2, '#87d75f88', 11, 'center');
+  }
+
+  // tokens and power-ups
+  for (const t of tokens) {
+    if (t.got || t.x < camX - 20 || t.x > camX + viewW + 20) continue;
+    text('{ }', t.x, t.y + Math.sin(time * 3 + t.ph) * 4, C.yellow, 15, 'center', 8, true);
+  }
+  for (const u of pups) {
+    if (u.x < camX - 60 || u.x > camX + viewW + 60) continue;
+    const yy = u.y + Math.sin(time * 2.5) * 5;
+    ctx.strokeStyle = '#c678dd66'; ctx.setLineDash([3, 4]); ctx.beginPath(); ctx.arc(u.x, yy, 26 + Math.sin(time * 5) * 2, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+    text(PUPS[u.kind].label, u.x, yy, C.magenta, 14, 'center', 12, true);
+  }
+
+  // nodes
+  for (const n of nodes) {
+    if (n.x < camX - 30 || n.x > camX + viewW + 30) continue;
+    const on = p.rope && p.rope.n === n, tg = target === n;
+    let ox = 0;
+    if (n.crumble && n.grabT !== undefined) ox = (gameT - n.grabT > 0.5 ? 3 : 1) * Math.sin(time * 60);
+    const col = on ? C.orange : tg ? '#ffffff' : n.crumble ? '#5fd7d799' : C.cyan;
+    const glyph = n.crumble ? (tg ? '>~<' : '[~]') : (tg ? '>o<' : '[o]');
+    text(glyph, n.x + ox, n.y, col, 16, 'center', on || tg ? 12 : 4);
+    if (tg) { ctx.strokeStyle = '#ffffff33'; ctx.setLineDash([2, 6]); ctx.beginPath(); ctx.arc(n.x, n.y, 18 + Math.sin(time * 6) * 2, 0, 7); ctx.stroke(); ctx.setLineDash([]); }
+  }
+
+  // rope / aim line / range ring
+  if (state === 'play' && pw.range > 0) {
+    ctx.strokeStyle = '#c678dd22'; ctx.setLineDash([2, 10]); ctx.beginPath(); ctx.arc(p.x, p.y, range, 0, 7); ctx.stroke(); ctx.setLineDash([]);
+  }
+  if (p.rope) {
+    const n = p.rope.n, dx = p.x - n.x, dy = p.y - n.y, d = Math.hypot(dx, dy);
+    const climbing = p.reel || p.rope.L > p.rope.goal + 0.5;
+    ctx.fillStyle = climbing ? C.orange : '#e6c9a8';
+    const s0 = climbing ? 12 + 9 - (time * 90) % 9 : 12;
+    for (let s = s0; s < d - 8; s += 9) ctx.fillRect(n.x + dx * s / d - 1, n.y + dy * s / d - 1, 2.2, 2.2);
+  } else if (target && state === 'play') {
+    const dx = target.x - p.x, dy = target.y - p.y, d = Math.hypot(dx, dy);
+    ctx.fillStyle = '#ffffff1c';
+    for (let s = 14; s < d - 14; s += 14) ctx.fillRect(p.x + dx * s / d - 1, p.y + dy * s / d - 1, 2, 2);
+  }
+
+  // speed lines
+  const sp = Math.hypot(p.vx, p.vy);
+  if (state === 'play' && sp > 850 && !reduced) {
+    const ux = p.vx / sp, uy = p.vy / sp;
+    ctx.strokeStyle = '#ffffff30'; ctx.lineWidth = 1.5;
+    for (let i = 0; i < 6; i++) {
+      const back = rnd(24, 90), side = rnd(-26, 26), len = rnd(14, 34);
+      const x = p.x - ux * back - uy * side, y = p.y - uy * back + ux * side;
+      ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x - ux * len, y - uy * len); ctx.stroke();
+    }
+  }
+
+  // trail and player
+  for (let i = 0; i < trail.length; i++) {
+    ctx.globalAlpha = (i + 1) / trail.length * 0.55;
+    text('·', trail[i].x, trail[i].y, C.orange, 18, 'center');
+  }
+  ctx.globalAlpha = 1;
+  if (state !== 'dead' || Math.floor(deadT * 8) % 2 === 0 || deadT > 1) {
+    ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(p.spin);
+    text(state === 'dead' ? '✕' : '✻', 0, 1, state === 'dead' ? C.red : C.orange, 28, 'center', 16);
+    ctx.restore();
+    if (pw.sudo && state !== 'dead') { ctx.strokeStyle = '#5fd7d7aa'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(p.x, p.y, 19, time * 2, time * 2 + 6.28); ctx.stroke(); ctx.setLineDash([]); }
+    if (mult > 1 && state === 'play') text(`x${mult}`, p.x + 20, p.y - 20, C.yellow, 13 + multPop * 10, 'left', 6, true);
+    if (p.reel) text('reeling' + '.'.repeat(1 + Math.floor(time * 6) % 3), p.x, p.y - 30, C.dim, 12, 'center');
+  }
+
+  // particles and floating text
+  for (const q of parts) { ctx.globalAlpha = Math.max(0, q.life / 0.8); text(q.ch, q.x, q.y, q.col, 14, 'center'); }
+  for (const f of floats) { ctx.globalAlpha = Math.min(1, f.life); text(f.txt, f.x, f.y, f.col, 13, 'center', 6, true); }
+  ctx.globalAlpha = 1;
+}
+
+// block-letter logo, drawn from 5x5 bitmaps
+const GLYPHS = {
+  C: [' ####', '#    ', '#    ', '#    ', ' ####'], L: ['#    ', '#    ', '#    ', '#    ', '#####'],
+  A: [' ### ', '#   #', '#####', '#   #', '#   #'], U: ['#   #', '#   #', '#   #', '#   #', ' ### '],
+  D: ['#### ', '#   #', '#   #', '#   #', '#### '], E: ['#####', '#    ', '#### ', '#    ', '#####'],
+  S: [' ####', '#    ', ' ### ', '    #', '#### '], W: ['#   #', '#   #', '# # #', '## ##', '#   #'],
+  I: ['#####', '  #  ', '  #  ', '  #  ', '#####'], N: ['#   #', '##  #', '# # #', '#  ##', '#   #'],
+  G: [' ####', '#    ', '#  ##', '#   #', ' ####'],
+};
+function drawLogo(y0) {
+  const word = 'CLAUDE SWING', cols = 69, cw = Math.min(9, viewW * 0.86 / cols), ch = cw * 1.15;
+  const x0 = (viewW - cols * cw) / 2, reveal = menuT * 140;
+  let cx = 0;
+  for (const L of word) {
+    if (L === ' ') { cx += 3; continue; }
+    GLYPHS[L].forEach((row, ry) => [...row].forEach((c, rx) => {
+      if (c !== '#' || cx + rx > reveal) return;
+      const x = x0 + (cx + rx) * cw, y = y0 + ry * ch;
+      ctx.fillStyle = '#7a3b26'; ctx.fillRect(x + cw * 0.3, y + ch * 0.3, cw - 1, ch - 1);
+      ctx.fillStyle = C.orange; ctx.fillRect(x, y, cw - 1, ch - 1);
+    }));
+    cx += 6;
+  }
+  return y0 + 5 * ch;
+}
+
+function drawMenu(time) {
+  ctx.fillStyle = '#0d0f12e0'; ctx.fillRect(0, 0, viewW, WH);
+  const yEnd = drawLogo(44), cx = viewW / 2;
+  text('$ ./claude-swing --menu', cx, yEnd + 28, C.green, 14, 'center');
+  const rows = ['endless', 'level select', 'high scores', `sound: ${muted ? 'off' : 'on'}`];
+  const left = cx - 150, y0 = yEnd + 74;
+  rows.forEach((r, i) => {
+    const y = y0 + i * 36, sel = i === menuSel, col = sel ? C.orange : C.ink;
+    if (sel && hovered(left - 10, y, 220, 32)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 16, 220, 32); }
+    text((sel ? '> ' : '  ') + r, left, y, col, 18, 'left', sel ? 8 : 0, sel);
+    uiHits.push({x: left - 10, y, w: 220, h: 32, row: i, act: () => { menuSel = i; activate(i); }});
+    if (i === 1) {
+      const ax = left + 220;
+      const hl = hovered(ax - 18, y, 36, 32), hr = hovered(ax + 50, y, 36, 32);
+      if (hl) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax - 18, y - 16, 36, 32); }
+      if (hr) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax + 50, y - 16, 36, 32); }
+      text('◀', ax, y, hl ? '#fff' : sel ? C.orange : C.dim, 18, 'center');
+      text(String(startLvl).padStart(2), ax + 34, y, sel ? '#fff' : C.ink, 18, 'center', 0, true);
+      text('▶', ax + 68, y, hr ? '#fff' : sel ? C.orange : C.dim, 18, 'center');
+      uiHits.push({x: ax - 18, y, w: 36, h: 32, act: () => changeLvl(-1)}, {x: ax + 50, y, w: 36, h: 32, act: () => changeLvl(1)});
+    }
+  });
+  const desc = ['the classic run: start easy, it never ends', `start at difficulty lvl ${startLvl} (${(startLvl - 1) * 500}m in)`, 'cat ~/.claude_swing_history', 'retro beeps, toggle any time with M'][menuSel];
+  text(desc, cx, y0 + 4 * 36 + 8, C.dim, 13, 'center');
+  text(`best endless: ${best} pts`, cx, y0 + 4 * 36 + 34, C.yellow, 13, 'center');
+  text('↑↓ select · ←→ level · space / click to run · mash to climb · P pause', cx, WH - 24, '#8b949e', 12, 'center');
+}
+
+function drawScores(y, w, cx) {
+  text('$ cat ~/.claude_swing_history', cx - w / 2 + 24, y, C.green, 14, 'left');
+  if (!top5.length) { text('(empty) no runs yet', cx - w / 2 + 24, y + 30, C.dim, 13, 'left'); return; }
+  top5.forEach((e, i) => text(scoreLine(e, i), cx - w / 2 + 24, y + 30 + i * 22, i === lastRank && state === 'dead' ? C.orange : C.ink, 13, 'left', 0, i === lastRank && state === 'dead'));
+}
+
+function drawOverlays(time) {
+  uiHits = [];
+  // top HUD
+  if (state === 'play' || state === 'paused' || state === 'ready') {
+    if (lvlMsgT > 0 && (lvlMsgT < 2 || Math.floor(lvlMsgT * 8) % 2)) text(`[warn] difficulty increased → lvl ${lvlShown}`, 18, 30, C.yellow, 14, 'left', 6);
+    let y = 54;
+    if (pw.sudo) { text('[sudo] shield armed', 18, y, C.cyan, 13, 'left'); y += 20; }
+    if (pw.range > 0) { text(`[--range] ${bar(pw.range / 10)}`, 18, y, C.magenta, 13, 'left'); y += 20; }
+    if (pw.nice > 0) { text(`[nice]    ${bar(pw.nice / 5)}`, 18, y, C.magenta, 13, 'left'); y += 20; }
+    if (combo > 0) text(`combo ${combo}`, 18, y, '#8b949e', 12, 'left');
+  }
+  if (state === 'play') button('[P] pause', viewW - 12, 26, pause, 'right', 12, C.dim);
+  if (cheat || (cheatRun && state !== 'menu')) text(cheat ? '[cheat] bouncy floor + lasers · score not saved' : '[cheat] off · run not saved', viewW - 18, state === 'play' ? 54 : 30, C.green, 13, 'right');
+
+  const cx = viewW / 2;
+  if (state === 'ready') {
+    const n = Math.ceil(readyT), f = readyT - Math.floor(readyT);
+    text(`$ sleep ${readyT.toFixed(1)} && ./claude-swing ${mode === 'endless' ? '--endless' : '--level ' + startLvl}`, cx, 150, C.green, 14, 'center');
+    text(String(n), cx, 220, C.orange, 64 + (reduced ? 0 : f * 18), 'center', 20, true);
+    text('hold space / click to skip and hook on', cx, 290, C.dim, 13, 'center');
+  }
+  if (state === 'menu') drawMenu(time);
+  else if (state === 'scores') {
+    ctx.fillStyle = '#0d0f12e6'; ctx.fillRect(0, 0, viewW, WH);
+    const w = Math.min(viewW - 24, 600);
+    box(cx - w / 2, 120, w, 260);
+    drawScores(152, w, cx);
+    button('[esc] back', cx, 350, () => { state = 'menu'; sfx.menu(); }, 'center', 14, C.dim);
+  } else if (state === 'paused') {
+    const w = Math.min(viewW - 24, 440);
+    box(cx - w / 2, 180, w, 150);
+    text('^Z', cx - w / 2 + 24, 210, C.ink, 15, 'left');
+    text('[1]+  Stopped    ./claude-swing', cx - w / 2 + 24, 238, C.yellow, 15, 'left');
+    buttonPair(['[P] resume', resume, C.orange], ['[Q] quit to menu', toMenu, C.dim], cx, 292, 14);
+  } else if (state === 'dead') {
+    const w = Math.min(viewW - 24, 600);
+    box(cx - w / 2, 100, w, 330);
+    text('segfault (core dumped)', cx, 134, C.red, 22, 'center', 10, true);
+    text(`exited: ${score} pts · ${metres()}m · lvl ${curLvl()}` + (cheatRun ? ' (cheat run, not saved)' : ''), cx, 168, C.ink, 14, 'center');
+    drawScores(210, w, cx);
+    if (deadT > 0.4) buttonPair(['[space] restart', () => begin(mode, startLvl), C.orange], ['[esc] menu', toMenu, C.dim], cx, 402, 14);
+  }
+}
+
+function draw(time) {
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, 0);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, viewW, WH);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = C.grid;
+  const off = (camX * 0.5) % 24;
+  for (let gx = -off; gx < viewW; gx += 24) for (let gy = 12; gy < FLOOR; gy += 24) ctx.fillRect(gx, gy, 1.5, 1.5);
+  const sh = reduced ? 0 : shake;
+  ctx.save(); ctx.translate(-camX + rnd(-sh, sh), rnd(-sh, sh));
+  drawWorld(time);
+  ctx.restore();
+  drawOverlays(time);
+}
+
+// ---------- loop ----------
+function setHud(k, v) { if (hudCache[k] !== v) { hudCache[k] = v; hud[k].textContent = v; } }
+let last = performance.now(), acc = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const time = now / 1000;
+  menuT += dt;
+  if (state === 'dead') deadT += dt;
+  if (state === 'play') {
+    pw.range = Math.max(0, pw.range - dt); pw.nice = Math.max(0, pw.nice - dt);
+    range = pw.range > 0 ? BIG_RANGE : BASE_RANGE;
+    acc += dt * (pw.nice > 0 ? 0.5 : 1);
+    while (acc >= 1 / 120) { step(1 / 120); if (state !== 'play') { acc = 0; break; } acc -= 1 / 120; }
+    if (state === 'play') {
+      maxX = Math.max(maxX, p.x);
+      const m = metres(); if (m > lastM) { score += (m - lastM) * mult; lastM = m; }
+      camX = Math.max(camX, p.x - viewW * 0.35);
+      generate();
+      trail.push({x: p.x, y: p.y}); if (trail.length > 14) trail.shift();
+      const lvl = curLvl();
+      if (lvl > lvlShown) { lvlShown = lvl; lvlMsgT = 2.5; sfx.lvl(); }
+      for (const l of lasers) {
+        const on = laserState(l) === 'on';
+        if (on && !l.was && l.x > camX && l.x < camX + viewW) sfx.zap();
+        l.was = on;
+      }
+      target = p.rope ? null : findTarget();
+    }
+  } else if (state === 'ready') {
+    // hover in place, then go; if the grapple is already held, hook straight away
+    p.y = 230 + Math.sin(time * 3) * 5; target = findTarget();
+    const before = Math.ceil(readyT); readyT -= dt;
+    if (readyHoldT >= 0 && held) { readyHoldT += dt; if (readyHoldT > 0.25) readyT = 0; } // a held (not tapped) press skips the countdown
+    if (readyT <= 0) { state = 'play'; if (held) grab(); tone(880, 0.12, 'square', 0.05); }
+    else if (Math.ceil(readyT) !== before) tone(440, 0.08, 'square', 0.04);
+  } else if (state === 'menu' || state === 'scores') {
+    p.y = 230 + Math.sin(time * 2) * 6; target = null;
+  }
+  lvlMsgT = Math.max(0, lvlMsgT - dt);
+  multPop = Math.max(0, multPop - dt * 3);
+  shake = shake > 0.3 ? shake * Math.pow(0.002, dt) : 0;
+  for (const q of parts) { q.vy += 900 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
+  parts = parts.filter(q => q.life > 0);
+  for (const f of floats) { f.y -= 40 * dt; f.life -= dt; }
+  floats = floats.filter(f => f.life > 0);
+
+  setHud('score', score); setHud('dist', metres()); setHud('lvl', curLvl()); setHud('mult', 'x' + mult); setHud('best', best);
+  draw(time);
+  requestAnimationFrame(frame);
+}
+
+reset(1);
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
