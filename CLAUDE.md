@@ -10,7 +10,7 @@ window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 
 ```
 claude-arcade/
-  index.html            arcade hub: lists every game (`ls -l ~/games`)
+  index.html            arcade hub: cabinet intro, then the game list (`ls -l ~/games`)
   CLAUDE.md             this file: shared conventions
   claude-<name>/
     index.html          the game, fully self-contained
@@ -21,6 +21,41 @@ claude-arcade/
 - Every game gets a row in the hub's `.ls` list. Link to `claude-<name>/index.html` (not the bare folder)
   so the link also works when the file is opened locally.
 - Read the game's own `CLAUDE.md` before changing it.
+
+## Hub intro
+
+The hub (`index.html`) opens on a dark room, not a terminal. It's the one page that starts outside the
+terminal look.
+
+- **Scene:** one inline SVG (`viewBox="360 40 740 770"`, `meet`). It shows an original, generic upright
+  cabinet with a `✻ CLAUDE ARCADE` marquee, a wall socket, and a power cord ending in a plug on the floor.
+  The room's wall and floor rectangles extend far past the `viewBox`, so any aspect ratio still shows a
+  room.
+- **The plug is the button:** `#plug` has `role="button"` and `tabindex="0"`, with a 46-unit invisible
+  hit circle. `setPlug(x, y, angle)` moves it and redraws the cord curve from the cabinet base to the
+  plug's tail.
+- **Sequence:** the state goes `off → plugging → on → zoom → menu`.
+  1. Plug-in: about 380 ms, with sparks and a `clack` sound.
+  2. Power-on: the marquee flickers, the coin lights and the CRT beam come on (`thunk`, `whine`, then
+     `chime`).
+  3. At about 1.7 s, the zoom (`.stage` CSS transform scaled so `#glass` covers the viewport, 1.4 s).
+  4. A 0.35 s crossfade to `#menu`, then focus moves to the first game link.
+
+  All timers go through `later()` so `clearTimers()` can cancel the sequence.
+- **Seamless zoom:** the lit-screen gradient (`#screenGrad`) matches the menu background (`--lit`), so
+  the crossfade doesn't show a seam. Keep the two in sync.
+- **Skipping:**
+  - Esc or `[esc] skip` jumps to the menu.
+  - Enter or Space with nothing focused plugs the cabinet in (or skips once the sequence is running).
+  - `index.html#menu` skips the intro entirely. Use it for "back to arcade" links from games.
+- **Reduced motion:** no flicker, sparks or zoom (the `.instant` end state, then a fade). Without
+  JavaScript, a `<noscript>` style shows the menu directly.
+- **Sound:** the same WebAudio `tone()`/`sfx` pattern as the games. Mute is stored as `claude-arcade-mute`;
+  toggle it with M or the `[M]` button.
+- **Menu logo:** `drawLogo()` builds it as SVG rects from the 5×5 bitmaps. Add any new letters there.
+  Don't use `█` text; it renders unevenly.
+- **Adding a game:** add its row to `.ls` and update the "N games installed" count. The intro needs no
+  changes.
 
 ## Tech rules
 
@@ -45,8 +80,8 @@ claude-arcade/
 
 ## Terminal style (the house look)
 
-Every page is a terminal emulator window. Copy the shell from `claude-swing/index.html` (CSS at the top)
-or the hub.
+Every game is a terminal emulator window, and so is the hub's menu (its intro scene is the one
+exception). Copy the shell from `claude-swing/index.html` (CSS at the top) or from the hub's menu.
 
 - **Page:** background `light-dark(#cfd4da, #050607)`. The window is centred with padding `clamp(8px,3vw,32px)`.
 - **Window `.term`:** `width: min(1100px, 100%)`, background `#0d0f12`, `border-radius: 10px`, shadow
