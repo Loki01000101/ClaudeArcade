@@ -190,6 +190,36 @@ function Engine() {
     if (inCheck(n, n.turn)) out += legal(n).length ? '+' : '#';
     return out;
   }
+  function toFEN(s) {
+    let pos = '';
+    for (let r = 0; r < 8; r++) {
+      let e = 0;
+      for (let f = 0; f < 8; f++) { const p = s.b[r * 8 + f]; if (!p) e++; else { if (e) { pos += e; e = 0; } pos += p; } }
+      if (e) pos += e;
+      if (r < 7) pos += '/';
+    }
+    const cs = (s.cs.K ? 'K' : '') + (s.cs.Q ? 'Q' : '') + (s.cs.k ? 'k' : '') + (s.cs.q ? 'q' : '') || '-';
+    return `${pos} ${s.turn} ${cs} ${s.ep < 0 ? '-' : SQ(s.ep)} ${s.half} ${s.full}`;
+  }
+  // castling rights for a set-up position: only where the king and rook stand on their home squares
+  function castleFrom(b) { return {K: b[60] === 'K' && b[63] === 'R', Q: b[60] === 'K' && b[56] === 'R', k: b[4] === 'k' && b[7] === 'r', q: b[4] === 'k' && b[0] === 'r'}; }
+  // why a set-up position can't be played, or null when it can
+  function validate(s) {
+    const NM = {w: 'claude', b: 'chatgpt'}, count = c => s.b.filter(p => p === c).length;
+    for (const [K, c] of [['K', 'w'], ['k', 'b']]) {
+      const n = count(K);
+      if (n === 0) return `${NM[c]} needs a king`;
+      if (n > 1) return `${NM[c]} has ${n} kings`;
+    }
+    for (let f = 0; f < 8; f++) for (const sq of [f, 56 + f]) if (s.b[sq] === 'P' || s.b[sq] === 'p') return 'pawns can\'t stand on rank 1 or 8';
+    const them = s.turn === 'w' ? 'b' : 'w';
+    if (inCheck(s, them)) return `${NM[them]} is in check, but it's ${NM[s.turn]}'s move`;
+    const st = status(s);
+    if (st === 'mate') return 'that position is already checkmate';
+    if (st === 'stalemate') return 'that position is already stalemate';
+    if (st === 'material') return 'neither side has enough material to mate';
+    return null;
+  }
   function perft(s, d) { if (d === 0) return 1; let n = 0; for (const m of legal(s)) n += perft(make(s, m), d - 1); return n; }
 
   // ---- search: negamax + alpha-beta + quiescence, iterative deepening under a time budget ----
@@ -272,7 +302,7 @@ function Engine() {
     }
     return {f: best.f, t: best.t, promo: best.promo || null};
   }
-  return {START, VAL, col, SQ, fromFEN, key, kingSq, legal, make, inCheck, status, san, perft, think};
+  return {START, VAL, col, SQ, fromFEN, toFEN, key, kingSq, legal, make, inCheck, status, san, perft, think, castleFrom, validate};
 }
 const E = Engine();
 
@@ -311,6 +341,15 @@ function load(k, def) { try { const v = localStorage.getItem(k); return v === nu
 function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
 let muted = !!load('claude-chess-mute', false);
 const opts = (o => ({diff: [0, 1, 2].includes(o && o.diff) ? o.diff : 1, side: o && o.side === 'b' ? 'b' : 'w'}))(load('claude-chess-opts', null));
+const PIECES = 'PNBRQKpnbrqk';
+function loadSetup() { // the last set-up board, validated, else the standard start
+  const f = load('claude-chess-setup', null);
+  try {
+    if (typeof f === 'string') { const s = E.fromFEN(f); if (s.b.length === 64 && s.b.every(p => p === null || PIECES.includes(p)) && (s.turn === 'w' || s.turn === 'b')) return {b: s.b, turn: s.turn}; }
+  } catch (e) {}
+  const s = E.fromFEN(E.START);
+  return {b: s.b, turn: 'w'};
+}
 const rec = (r => { const n = v => Number.isInteger(v) && v >= 0 ? v : 0; return {w: n(r && r.w), l: n(r && r.l), d: n(r && r.d)}; })(load('claude-chess-record', null));
 
 // ---------- audio ----------
@@ -449,18 +488,19 @@ let parts = [];
 let worker = null, aiReq = 0, thinking = null, aiDone = null;
 const other = c => c === 'w' ? 'b' : 'w';
 
-function newGame() {
-  const s = E.fromFEN(E.START);
-  return {s, hist: [], keys: [E.key(s)], legal: E.legal(s), result: null, recorded: false};
+function newGame(start) { // start: an optional position to play from (from the setup screen)
+  const s = start || E.fromFEN(E.START);
+  return {s, start: s, hist: [], keys: [E.key(s)], legal: E.legal(s), result: null, recorded: false};
 }
-function begin(m) {
+function begin(m, start) {
   cancelAI();
-  mode = m; g = newGame(); state = 'play';
+  mode = m; g = newGame(start); state = 'play';
   flipped = m === 'ai' && opts.side === 'b';
   sel = -1; cursor = -1; drag = null; promo = null; anim = null; resignArm = 0; parts = []; viewBoard = false;
   updateAria();
 }
-function toMenu() { cancelAI(); g = newGame(); state = 'menu'; menuT = 0; sel = -1; promo = null; drag = null; anim = null; flipped = false; updateAria(); }
+const rematch = () => begin(mode, g.start);
+function toMenu() { if (state === 'setup') saveSetup(); cancelAI(); g = newGame(); state = 'menu'; menuT = 0; sel = -1; promo = null; drag = null; anim = null; flipped = false; updateAria(); }
 function pause() { if (state === 'play') { state = 'paused'; drag = null; } }
 function resume() { if (state === 'paused') state = 'play'; }
 function exitToArcade() { location.href = ARCADE; }
@@ -514,6 +554,32 @@ function resign() {
   cancelAI(); finish('resign', other(loser));
 }
 function flip() { flipped = !flipped; sfx.menu(); }
+
+// set up a position: setup.b is edited, g mirrors it (with no moves) so drawBoard can show it
+let setup = null, paint = null; // paint: a click-and-drag painting stroke {pid, tool, last}
+const setupState = () => ({b: setup.b.slice(), turn: setup.turn, cs: E.castleFrom(setup.b), ep: -1, half: 0, full: 1});
+function syncSetup() { g = {s: setupState(), start: null, hist: [], keys: [], legal: [], result: null, recorded: false}; }
+function saveSetup() { if (setup) save('claude-chess-setup', E.toFEN(setupState())); }
+function enterSetup() {
+  cancelAI();
+  if (!setup) setup = Object.assign(loadSetup(), {tool: 'P', err: null});
+  setup.err = null; state = 'setup'; flipped = false; sel = -1; cursor = -1; kbd = false; drag = null; promo = null; anim = null; parts = [];
+  syncSetup(); updateAria();
+}
+function setSq(sq, p) { setup.b[sq] = p; setup.err = null; syncSetup(); }
+function paintSq(sq, toggle) { // put the current tool on sq; with toggle, the same piece again clears it
+  const t = setup.tool, p = t === 'x' || (toggle && setup.b[sq] === t) ? null : t;
+  if (setup.b[sq] === p) return;
+  setSq(sq, p); p ? sfx.pick() : sfx.undo();
+}
+function setupTurn() { setup.turn = other(setup.turn); setup.err = null; syncSetup(); sfx.menu(); }
+function setupClear() { setup.b = new Array(64).fill(null); setup.err = null; syncSetup(); sfx.undo(); }
+function setupInitial() { setup.b = E.fromFEN(E.START).b; setup.turn = 'w'; setup.err = null; syncSetup(); sfx.menu(); }
+function startFromSetup(m) {
+  const s = setupState(), err = E.validate(s);
+  if (err) { setup.err = err; sfx.bad(); return; }
+  saveSetup(); begin(m, s);
+}
 function toggleView() { if (state === 'over') { viewBoard = !viewBoard; overT = Math.max(overT, 0.5); sfx.menu(); } }
 function burst(sq, side) {
   const {x, y} = sqCenter(sq), colr = side === 'w' ? C.orange : C.ink;
@@ -565,10 +631,10 @@ function clickSquare(sq) { // tap/keyboard select-then-place
 }
 
 // ---------- menu ----------
-const MENU_ROWS = 6;
+const MENU_ROWS = 7;
 function changeOpt(row, dlt) {
-  if (row === 2) opts.diff = (opts.diff + dlt + 3) % 3;
-  else if (row === 3) opts.side = other(opts.side);
+  if (row === 3) opts.diff = (opts.diff + dlt + 3) % 3;
+  else if (row === 4) opts.side = other(opts.side);
   else return;
   save('claude-chess-opts', opts); sfx.menu();
 }
@@ -576,8 +642,9 @@ function activate(i) {
   sfx.menu();
   if (i === 0) begin('ai');
   else if (i === 1) begin('2p');
-  else if (i === 2 || i === 3) changeOpt(i, 1);
-  else if (i === 4) toggleMute();
+  else if (i === 2) enterSetup();
+  else if (i === 3 || i === 4) changeOpt(i, 1);
+  else if (i === 5) toggleMute();
   else exitToArcade();
 }
 
@@ -598,12 +665,13 @@ addEventListener('keydown', e => {
     return;
   }
   if (e.repeat && !k.startsWith('Arrow') && !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(k)) return;
+  if (state === 'setup') { setupKey(e, k); return; }
   if (state === 'paused') {
     if (['KeyP', 'Escape', 'Space', 'Enter'].includes(k)) resume(); else if (k === 'KeyQ') toMenu();
     return;
   }
   if (state === 'over') {
-    if (k === 'Space' || k === 'Enter') begin(mode);
+    if (k === 'Space' || k === 'Enter') rematch();
     else if (k === 'Escape' || k === 'KeyQ') toMenu();
     else if (k === 'KeyU') undo();
     else if (k === 'KeyF') flip();
@@ -631,6 +699,24 @@ addEventListener('keydown', e => {
   else if (k === 'KeyF') flip();
   else if (k === 'KeyR') resign();
 });
+function setupKey(e, k) {
+  const letter = {KeyP: 'P', KeyN: 'N', KeyB: 'B', KeyR: 'R', KeyQ: 'Q', KeyK: 'K'}[k];
+  const atCursor = () => { kbd = true; if (cursor < 0) moveCursor(0, 0); return cursor; };
+  if (letter) { setup.tool = e.shiftKey ? letter.toLowerCase() : letter; const sq = atCursor(); setSq(sq, setup.tool); sfx.pick(); }
+  else if (k === 'ArrowUp' || k === 'KeyW') moveCursor(0, -1);
+  else if (k === 'ArrowDown' || k === 'KeyS') moveCursor(0, 1);
+  else if (k === 'ArrowLeft' || k === 'KeyA') moveCursor(-1, 0);
+  else if (k === 'ArrowRight' || k === 'KeyD') moveCursor(1, 0);
+  else if (k === 'KeyX' || k === 'Delete' || k === 'Backspace') { e.preventDefault(); const sq = atCursor(); if (setup.b[sq]) { setSq(sq, null); sfx.undo(); } }
+  else if (k === 'Space' || k === 'Enter') { const had = cursor >= 0; const sq = atCursor(); if (had) paintSq(sq, true); }
+  else if (k === 'KeyT') setupTurn();
+  else if (k === 'KeyC') setupClear();
+  else if (k === 'KeyI') setupInitial();
+  else if (k === 'KeyF') flip();
+  else if (k === 'KeyH') startFromSetup('2p');
+  else if (k === 'KeyV') startFromSetup('ai');
+  else if (k === 'Escape') { sfx.menu(); toMenu(); }
+}
 function worldPos(e) { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left) / scale, y: (e.clientY - r.top - offY) / scale}; }
 function hitAt(x, y) { for (let i = uiHits.length - 1; i >= 0; i--) { const h = uiHits[i]; if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; } return null; }
 screen.addEventListener('pointerdown', e => {
@@ -641,6 +727,14 @@ screen.addEventListener('pointerdown', e => {
   if (h) { h.act(); return; }
   if (state === 'paused') { resume(); return; }
   if (state === 'over' && viewBoard && sqAt(pos.x, pos.y) >= 0) { toggleView(); return; } // a click on the board brings the result back
+  if (state === 'setup') { // on a piece: click paints, drag moves it (off the board removes it); on an empty square: paint strokes
+    const sq = sqAt(pos.x, pos.y);
+    if (sq < 0) return;
+    if (setup.b[sq]) drag = {sq, x0: pos.x, y0: pos.y, active: false, pid: e.pointerId};
+    else { paint = {pid: e.pointerId, last: sq}; paintSq(sq, false); }
+    try { screen.setPointerCapture(e.pointerId); } catch (err) {}
+    return;
+  }
   if (state !== 'play') return;
   if (promo) { promo = null; sfx.menu(); return; } // a click off the picker cancels it
   const sq = sqAt(pos.x, pos.y);
@@ -658,11 +752,13 @@ screen.addEventListener('pointerdown', e => {
 screen.addEventListener('pointermove', e => {
   const pos = worldPos(e); mouse = pos;
   if (drag && drag.pid === e.pointerId && !drag.active && Math.hypot(pos.x - drag.x0, pos.y - drag.y0) > 6) drag.active = true;
+  if (paint && paint.pid === e.pointerId) { const sq = sqAt(pos.x, pos.y); if (sq >= 0 && sq !== paint.last) { paint.last = sq; paintSq(sq, false); } }
   const h = hitAt(pos.x, pos.y);
   if (h && h.row !== undefined && h.row !== menuSel && state === 'menu') { menuSel = h.row; sfx.menu(); }
   let cur = 'default';
   if (drag && drag.active) cur = 'grabbing';
   else if (h) cur = 'pointer';
+  else if (state === 'setup') cur = sqAt(pos.x, pos.y) >= 0 ? (setup.b[sqAt(pos.x, pos.y)] ? 'grab' : 'crosshair') : 'default';
   else if (state === 'play' && canMove()) {
     const sq = sqAt(pos.x, pos.y), p = sq >= 0 ? g.s.b[sq] : null;
     if ((p && E.col(p) === g.s.turn) || (sel >= 0 && g.legal.some(m => m.f === sel && m.t === sq))) cur = 'pointer';
@@ -671,13 +767,23 @@ screen.addEventListener('pointermove', e => {
 });
 screen.addEventListener('pointerleave', () => { if (!drag) mouse = null; });
 function endDrag(e) {
+  if (paint && paint.pid === e.pointerId) paint = null;
   if (!drag || drag.pid !== e.pointerId) return;
   const d = drag; drag = null;
+  if (state === 'setup') {
+    if (!d.active) { paintSq(d.sq, true); return; }
+    const sq = mouse ? sqAt(mouse.x, mouse.y) : -1, p = setup.b[d.sq];
+    if (sq === d.sq) return;
+    setup.b[d.sq] = null;
+    if (sq >= 0) setup.b[sq] = p;
+    setSq(d.sq, null); sq >= 0 ? sfx.move() : sfx.undo();
+    return;
+  }
   if (d.active) { const sq = sqAt(mouse.x, mouse.y); if (sq !== d.sq && sq >= 0 && !tryMove(d.sq, sq)) sfx.bad(); }
   else if (d.wasSel) sel = -1;
 }
 screen.addEventListener('pointerup', endDrag);
-screen.addEventListener('pointercancel', e => { if (drag && drag.pid === e.pointerId) drag = null; });
+screen.addEventListener('pointercancel', e => { if (drag && drag.pid === e.pointerId) drag = null; if (paint && paint.pid === e.pointerId) paint = null; });
 addEventListener('blur', pause);
 document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
 
@@ -734,7 +840,7 @@ function drawBoard(time) {
   ctx.drawImage(boardImage(), bx, by, BW, BW);
   // coordinates
   for (let i = 0; i < 8; i++) {
-    text('abcdefgh'[flipped ? 7 - i : i], bx + i * S + S / 2, by + BW + 14, C.soft, 11, 'center');
+    if (state !== 'setup' || layout().wide) text('abcdefgh'[flipped ? 7 - i : i], bx + i * S + S / 2, by + BW + 14, C.soft, 11, 'center');
     text(String(flipped ? i + 1 : 8 - i), bx - 13, by + i * S + S / 2, C.soft, 11, 'center');
   }
   if (!g) return;
@@ -743,7 +849,7 @@ function drawBoard(time) {
   const last = g.hist.length ? g.hist[g.hist.length - 1].m : null;
   if (last) for (const sq of [last.f, last.t]) { const [x, y] = sqRect(sq); ctx.fillStyle = '#e5c07b55'; ctx.fillRect(x, y, S, S); }
   // king in check
-  if (state !== 'menu' && E.inCheck(g.s, g.s.turn)) {
+  if (state !== 'menu' && E.kingSq(g.s.b, g.s.turn) >= 0 && E.inCheck(g.s, g.s.turn)) {
     const c = sqCenter(E.kingSq(g.s.b, g.s.turn)), pulse = reduced ? 1 : 0.8 + 0.2 * Math.sin(time * 6);
     const gr = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, S * 0.62);
     gr.addColorStop(0, `rgba(255,95,95,${0.95 * pulse})`); gr.addColorStop(1, 'rgba(255,95,95,0)');
@@ -783,7 +889,7 @@ function drawBoard(time) {
     pieceAt(p, c.x, c.y);
   }
   // keyboard cursor
-  if (kbd && cursor >= 0 && state === 'play') {
+  if (kbd && cursor >= 0 && (state === 'play' || state === 'setup')) {
     const [x, y] = sqRect(cursor);
     ctx.strokeStyle = C.green; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(x + 3, y + 3, S - 6, S - 6); ctx.setLineDash([]);
   }
@@ -839,8 +945,41 @@ function drawPanel(L) {
   if (state === 'play') buttonRow([['[U] undo', undo, C.soft], ['[F] flip', flip, C.soft], [resignArm > 0 ? '[R] sure?' : '[R] resign', resign, resignArm > 0 ? C.red : C.soft], ['[P] pause', pause, C.soft]], x + Math.min(340, viewW - x - 24) / 2, WH - 26, 12);
 }
 
+const TOOLS = ['P', 'N', 'B', 'R', 'Q', 'K', 'x', 'p', 'n', 'b', 'r', 'q', 'k'];
+function tile(t, x, y, size) { // a palette tile centred at (x, y)
+  const on = setup.tool === t, hov = hovered(x - size / 2, y, size, size);
+  ctx.fillStyle = on ? '#d9775740' : hov ? '#ffffff14' : '#1c1f24'; ctx.fillRect(x - size / 2, y - size / 2, size, size);
+  ctx.strokeStyle = on ? C.orange : '#ffffff1f'; ctx.lineWidth = on ? 2 : 1; ctx.strokeRect(x - size / 2 + 0.5, y - size / 2 + 0.5, size - 1, size - 1);
+  if (t === 'x') text('✕', x, y + 1, C.red, Math.round(size * 0.5), 'center', 0, true);
+  else drawPiece(t.toLowerCase(), E.col(t), x, y, size * 0.9);
+  uiHits.push({x: x - size / 2, y, w: size, h: size, act: () => { setup.tool = t; sfx.pick(); }});
+}
+function drawSetupUI(L) {
+  const cs = E.castleFrom(setup.b), castle = (cs.K ? 'K' : '') + (cs.Q ? 'Q' : '') + (cs.k ? 'k' : '') + (cs.q ? 'q' : '') || '-';
+  if (!L.wide) { // a palette strip and a compact action row under the board
+    const size = 30, gap = 3, x0 = L.bx + BW / 2 - (TOOLS.length * (size + gap) - gap) / 2 + size / 2;
+    TOOLS.forEach((t, i) => tile(t, x0 + i * (size + gap), L.by + BW + 22, size)); // over the file letters, which setup hides here
+    buttonRow([[`[T] ${SHORT[setup.turn]}`, setupTurn, setup.turn === 'w' ? C.orange : C.ink], ['[C] clear', setupClear, C.soft], ['[I] init', setupInitial, C.soft],
+      ['[H] 2p', () => startFromSetup('2p'), C.green], ['[V] cpu', () => startFromSetup('ai'), C.green], ['[esc]', toMenu, C.soft]], L.bx + BW / 2, WH - 13, 10);
+    return;
+  }
+  const x = L.px, w = Math.min(340, viewW - x - 24), size = 44, step = Math.min(48, w / 7);
+  text('$ ./claude-chess --setup', x, L.by + 6, C.green, 13, 'left');
+  text('to move:', x, L.by + 40, C.soft, 13, 'left');
+  button(`[T] ${NAME[setup.turn]}`, x + 72, L.by + 40, setupTurn, 'left', 13, setup.turn === 'w' ? C.orange : C.ink);
+  TOOLS.forEach((t, i) => { const r = i < 7 ? 0 : 1, c = i < 7 ? i : i - 7; tile(t, x + size / 2 + c * step, L.by + 92 + r * step, size); });
+  const hy = L.by + 184;
+  ['pick a tile, then click or drag on the board', 'click a piece again to remove it · drag to move', 'keys: P N B R Q K place (shift = chatgpt)', '      X erase · arrows cursor · F flip'].forEach((s, i) => text(s, x, hy + i * 18, C.soft, 12, 'left'));
+  text(`castling: ${castle} (from king/rook squares)`, x, hy + 82, C.dim, 12, 'left');
+  buttonRow([['[C] clear', setupClear, C.soft], ['[I] initial', setupInitial, C.soft], ['[F] flip', flip, C.soft]], x + w / 2, hy + 124, 12);
+  buttonRow([['[H] play hot-seat', () => startFromSetup('2p'), C.orange], ['[V] play vs cpu', () => startFromSetup('ai'), C.orange]], x + w / 2, hy + 166, 13);
+  text(`vs cpu: you play ${SHORT[opts.side]}, ${DIFFS[opts.diff]} (set in the menu)`, x + w / 2, hy + 198, C.dim, 11, 'center');
+  button('[esc] menu', x + w / 2, WH - 26, toMenu, 'center', 12, C.soft);
+}
+
 function statusLine() { // [text, colour]
   if (state === 'menu') return null;
+  if (state === 'setup') return setup.err ? [`[err] ${setup.err}`, C.red] : [`$ setup: place pieces · ${NAME[setup.turn]} to move`, setup.turn === 'w' ? C.orange : C.ink];
   if (g.result) return [resultText().title + ' · ' + resultText().line + (viewBoard ? ' · [V] results' : ''), C.yellow];
   if (resignArm > 0) return [`press R again to resign as ${SHORT[mode === 'ai' ? opts.side : g.s.turn]}`, C.red];
   if (promo) return ['choose a promotion: Q R B N (or click)', C.cyan];
@@ -861,8 +1000,9 @@ function drawPlay(time) {
   drawBoard(time);
   const st = statusLine();
   if (st) text(st[0], L.bx - 4, 18, st[1], 13, 'left', 0, true);
-  if (L.wide) drawPanel(L);
-  if (state === 'over' && viewBoard) buttonRow([['[V] results', toggleView, C.orange], ['[space] rematch', () => begin(mode), C.soft], ['[esc] menu', toMenu, C.soft]],
+  if (state === 'setup') drawSetupUI(L);
+  else if (L.wide) drawPanel(L);
+  if (state === 'over' && viewBoard) buttonRow([['[V] results', toggleView, C.orange], ['[space] rematch', rematch, C.soft], ['[esc] menu', toMenu, C.soft]],
     L.wide ? L.px + Math.min(340, viewW - L.px - 24) / 2 : L.bx + BW / 2, L.wide ? WH - 26 : WH - 22, 12);
   else if (!L.wide && state === 'play') buttonRow([['[U] undo', undo, C.soft], ['[F] flip', flip, C.soft], [resignArm > 0 ? '[R] sure?' : '[R] resign', resign, resignArm > 0 ? C.red : C.soft], ['[P] pause', pause, C.soft]], L.bx + BW / 2, WH - 22, 12);
   if (promo && state === 'play') drawPromo();
@@ -880,7 +1020,7 @@ function drawPlay(time) {
     text(title, cx, 204, good, 22, 'center', 10, true);
     text(line, cx, 236, C.ink, 14, 'center');
     if (mode === 'ai') text(`record: ${rec.w}W ${rec.l}L ${rec.d}D`, cx, 262, C.yellow, 13, 'center');
-    buttonRow([['[space] rematch', () => begin(mode), C.orange], ['[esc] menu', toMenu, C.soft]], cx, 302, 14);
+    buttonRow([['[space] rematch', rematch, C.orange], ['[esc] menu', toMenu, C.soft]], cx, 302, 14);
     buttonRow([['[V] view board', toggleView, C.soft], ['[U] undo', undo, C.soft]], cx, 340, 12);
   }
 }
@@ -912,15 +1052,15 @@ function drawMenu() {
   const yEnd = drawLogo(38), cx = viewW / 2;
   text('$ ./claude-chess --menu', cx, yEnd + 28, C.green, 14, 'center');
   const opp = NAME[other(opts.side)];
-  const rows = [`vs ${opp}`, 'hot-seat (2p)', 'difficulty', 'play as', `sound: ${muted ? 'off' : 'on'}`, 'exit'];
+  const rows = [`vs ${opp}`, 'hot-seat (2p)', 'set up position', 'difficulty', 'play as', `sound: ${muted ? 'off' : 'on'}`, 'exit'];
   const left = cx - 150, y0 = yEnd + 70;
   rows.forEach((r, i) => {
     const y = y0 + i * 34, sel = i === menuSel, colr = sel ? C.orange : C.ink;
     if (sel && hovered(left - 10, y, 190, 30)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 15, 190, 30); }
     text((sel ? '> ' : '  ') + r, left, y, colr, 18, 'left', sel ? 8 : 0, sel);
     uiHits.push({x: left - 10, y, w: 190, h: 30, row: i, act: () => { menuSel = i; activate(i); }});
-    if (i === 2 || i === 3) {
-      const ax = left + 200, val = i === 2 ? DIFFS[opts.diff] : SHORT[opts.side];
+    if (i === 3 || i === 4) {
+      const ax = left + 200, val = i === 3 ? DIFFS[opts.diff] : SHORT[opts.side];
       const hl = hovered(ax - 18, y, 36, 30), hr = hovered(ax + 104, y, 36, 30);
       if (hl) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax - 18, y - 15, 36, 30); }
       if (hr) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax + 104, y - 15, 36, 30); }
@@ -933,6 +1073,7 @@ function drawMenu() {
   const desc = [
     `you play ${opts.side === 'w' ? 'claude (orange, moves first)' : 'chatgpt (black)'} against the cpu`,
     'two players, one screen: pass the keyboard',
+    'arrange the board, then play from there',
     ['easy: looks 1 ply ahead and improvises', 'normal: looks 3 plies ahead', 'hard: looks 5 plies ahead, no mercy'][opts.diff],
     'your side when playing the cpu',
     'retro beeps, toggle any time with M',
@@ -958,6 +1099,7 @@ function draw(time) {
 function setHud(k, v) { if (hudCache[k] !== v) { hudCache[k] = v; hud[k].textContent = v; } }
 function updateAria() {
   if (state === 'menu') { cv.setAttribute('aria-label', 'Claude Chess menu'); return; }
+  if (state === 'setup') { cv.setAttribute('aria-label', `Set up a chess position. ${NAME[setup.turn]} to move.`); return; }
   const last = g.hist.length ? g.hist[g.hist.length - 1].san : 'none';
   const tail = g.result ? `${resultText().title}, ${resultText().line}` : `${NAME[g.s.turn]} to move`;
   cv.setAttribute('aria-label', `Chess board, ${mode === 'ai' ? 'you vs the computer' : 'two players'}. Last move ${last}. ${tail}.`);

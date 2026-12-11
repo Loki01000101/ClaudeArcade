@@ -124,7 +124,7 @@ c = await center('.bar .close'); await click(c.x, c.y); await sleep(900);
 check('Chess red close returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
 const chessUrl = pathToFileURL(join(root, 'claude-chess', 'index.html')).href;
 await go(chessUrl);
-for (let i = 0; i < 5; i++) await key('ArrowDown');
+for (let i = 0; i < 6; i++) await key('ArrowDown');
 await key('Enter'); await sleep(900);
 check('Chess exit row returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
 await go(chessUrl); await key('Escape'); await sleep(900);
