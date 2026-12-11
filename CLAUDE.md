@@ -4,7 +4,7 @@ A collection of small, original browser games. Each one looks like a program run
 window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 
 - Repo: https://github.com/Loki01000101/ClaudeArcade (branch `main`)
-- Live: https://loki01000101.github.io/ClaudeArcade/ (hub), `/claude-swing/` (Claude Swing), `/claude-chess/` (Claude Chess)
+- Live: https://loki01000101.github.io/ClaudeArcade/ (hub), `/claude-swing/` (Claude Swing), `/claude-chess/` (Claude Chess), `/claude-hop/` (Claude Hop)
 
 ## Repo layout
 
@@ -12,7 +12,7 @@ window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 claude-arcade/
   index.html            arcade hub: pixel-art cabinet whose screen is the terminal menu + game select
   CLAUDE.md             this file: shared conventions
-  tests/hub-walkthrough.mjs   headless Chrome walkthrough of the hub, the way back from games, chess perft
+  tests/hub-walkthrough.mjs   headless Chrome walkthrough of the hub, the way back from each game, chess perft
   screenshots/          written by the walkthrough (git-ignored)
   claude-<name>/
     index.html          the game, fully self-contained
@@ -253,7 +253,7 @@ renamed.
 
 ## Workflow
 
-- **Hub walkthrough:** `node tests/hub-walkthrough.mjs` drives the hub (and Swing's and Chess's way back, plus Chess's perft) in
+- **Hub walkthrough:** `node tests/hub-walkthrough.mjs` drives the hub (and Swing's, Chess's and Hop's way back, plus Chess's perft) in
   headless Chrome, prints one line per check and saves screenshots to `screenshots/`. Run it after
   changing the hub or a game's menu. Keep test and screenshot output inside this folder.
 - **Otherwise no test suite.** Verify every change by:
@@ -286,7 +286,8 @@ renamed.
 
 ## Roadmap / parked decisions
 
-- **Games:** Claude Swing and Claude Chess. The user builds games in rounds: core first, then features.
+- **Games:** Claude Swing, Claude Chess and Claude Hop (a vertical jumper; its world is a portrait
+  column, an exception to the `WH = 540` rule, see `claude-hop/CLAUDE.md`). The user builds games in rounds: core first, then features.
   The chess "ideas for later" list is in `claude-chess/CLAUDE.md`.
 - **User accounts are parked** (requested and deferred on 2026-12-11). The request:
   - pressing start on the hub's first menu prints `sign in? Y/N`
