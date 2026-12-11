@@ -1,5 +1,5 @@
 // Headless Chrome walkthrough of the arcade: the hub intro, the in-screen menu and its views, exit/unplug,
-// paging, and the way back from Claude Swing. Screenshots go to ../screenshots/ (git-ignored).
+// paging, and the way back from Claude Swing, Claude Chess and Claude Hop. Screenshots go to ../screenshots/ (git-ignored).
 //
 //   node tests/hub-walkthrough.mjs [path-to-chrome]
 //
@@ -81,9 +81,10 @@ check('both arrows shaded with one page', await js(`prev.getAttribute('aria-disa
 const fa = await shot('06-games-frame-a'); await sleep(400); const fb = await shot('06-games-frame-b');
 check('previews animate', fa !== fb);
 check('chess box is listed second', (await js(`document.querySelectorAll('.box.game')[1]?.textContent || ''`)).includes('claude-chess'));
-await key('ArrowDown'); await key('Enter'); await sleep(150); await shot('07-denied');
-check('locked slot is denied', (await js(`deny.textContent`)).includes('slot-03: Permission denied'));
-await key('ArrowRight'); check('arrow keys move the selection', (await focused()).startsWith('slot-04'));
+check('hop box is listed third', (await js(`document.querySelectorAll('.box.game')[2]?.textContent || ''`)).includes('claude-hop'));
+await key('ArrowDown'); await key('ArrowRight'); await key('Enter'); await sleep(150); await shot('07-denied');
+check('locked slot is denied', (await js(`deny.textContent`)).includes('slot-04: Permission denied'));
+await key('ArrowLeft'); check('arrow keys move the selection', (await focused()).startsWith('claude-hop'));
 
 // --- settings + back
 await key('Escape'); await sleep(100); await key('ArrowDown'); await key('Enter'); await sleep(200); await shot('08-settings');
@@ -129,6 +130,19 @@ await key('Enter'); await sleep(900);
 check('Chess exit row returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
 await go(chessUrl); await key('Escape'); await sleep(900);
 check('Chess esc on the menu returns to the game select', (await js('location.hash')) === '#games');
+// --- Claude Hop: opens from its box; red close, exit row and esc all lead back
+await go(url + '#games'); await key('ArrowDown'); await key('Enter'); await sleep(900);
+check('the Hop box opens the game', (await js('location.pathname')).endsWith('claude-hop/index.html'));
+await shot('14c-hop-menu');
+c = await center('.bar .close'); await click(c.x, c.y); await sleep(900);
+check('Hop red close returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
+const hopUrl = pathToFileURL(join(root, 'claude-hop', 'index.html')).href;
+await go(hopUrl);
+for (let i = 0; i < 3; i++) await key('ArrowDown');
+await key('Enter'); await sleep(900);
+check('Hop exit row returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
+await go(hopUrl); await key('Escape'); await sleep(900);
+check('Hop esc on the menu returns to the game select', (await js('location.hash')) === '#games');
 await go(chessUrl + '?perft'); await sleep(6000);
 check('Chess move generator passes perft', await js('window.perftResult') === true);
 
