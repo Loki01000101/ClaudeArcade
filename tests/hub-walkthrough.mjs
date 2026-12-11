@@ -1,5 +1,5 @@
 // Headless Chrome walkthrough of the arcade: the hub intro, the in-screen menu and its views, exit/unplug,
-// paging, and the way back from Claude Swing, Claude Chess and Claude Hop. Screenshots go to ../screenshots/ (git-ignored).
+// paging, and the way back from every game (Swing, Chess, Hop, Snake, Lanes). Screenshots go to ../screenshots/ (git-ignored).
 //
 //   node tests/hub-walkthrough.mjs [path-to-chrome]
 //
@@ -19,12 +19,6 @@ const chrome = process.argv[2] || [
 ].find(existsSync);
 if (!chrome) { console.error('Chrome not found: pass its path as the first argument'); process.exit(2); }
 rmSync(shots, { recursive: true, force: true }); mkdirSync(shots, { recursive: true }); mkdirSync(work, { recursive: true });
-
-// a scratch copy of the hub with 5 extra games, to exercise paging
-const hub = readFileSync(join(root, 'index.html'), 'utf8');
-const extra = ['a', 'b', 'c', 'd', 'e'].map(n => `{id: 'test-${n}', title: 'GAME', href: '#', blurb: '${n}'},`).join('');
-const paged = join(work, 'paged.html');
-writeFileSync(paged, hub.replace(/^( {2}\{id: 'claude-swing',.*)$/m, `$1\n  ${extra}`));
 
 const port = 9335;
 const proc = spawn(chrome, ['--headless=new', `--remote-debugging-port=${port}`, `--user-data-dir=${join(work, 'profile')}`, '--no-first-run', 'about:blank'], { stdio: 'ignore' });
@@ -77,14 +71,19 @@ check('zoomed into the main menu', await state() === 'zoomed' && await view() ==
 // --- start: grid, arrows, previews, locked slot
 await key('Enter'); await sleep(300); await shot('05-games');
 check('start opens the game select', await view() === 'games');
-check('both arrows shaded with one page', await js(`prev.getAttribute('aria-disabled') + next.getAttribute('aria-disabled')`) === 'truetrue');
+check('page 1/2: only next lit', await js(`prev.getAttribute('aria-disabled') + next.getAttribute('aria-disabled')`) === 'truefalse');
 const fa = await shot('06-games-frame-a'); await sleep(400); const fb = await shot('06-games-frame-b');
 check('previews animate', fa !== fb);
 check('chess box is listed second', (await js(`document.querySelectorAll('.box.game')[1]?.textContent || ''`)).includes('claude-chess'));
 check('hop box is listed third', (await js(`document.querySelectorAll('.box.game')[2]?.textContent || ''`)).includes('claude-hop'));
-await key('ArrowDown'); await key('ArrowRight'); await key('Enter'); await sleep(150); await shot('07-denied');
-check('locked slot is denied', (await js(`deny.textContent`)).includes('slot-04: Permission denied'));
-await key('ArrowLeft'); check('arrow keys move the selection', (await focused()).startsWith('claude-hop'));
+check('snake box is listed fourth', (await js(`document.querySelectorAll('.box.game')[3]?.textContent || ''`)).includes('claude-snake'));
+// slot 5 (lanes) is the first on page 2 (paging keeps the row); slot 6 is the first empty one
+await key('ArrowRight'); await key('ArrowRight'); await sleep(150);
+check('arrow keys turn the page at the edge', (await js('pageinfo.textContent')).startsWith('page 2/2') && (await focused()).startsWith('claude-lanes'));
+await shot('06b-games-page2');
+await key('ArrowRight'); await key('Enter'); await sleep(150); await shot('07-denied');
+check('locked slot is denied', (await js(`deny.textContent`)).includes('slot-06: Permission denied'));
+await key('ArrowLeft'); check('arrow keys move the selection', (await focused()).startsWith('claude-lanes'));
 
 // --- settings + back
 await key('Escape'); await sleep(100); await key('ArrowDown'); await key('Enter'); await sleep(200); await shot('08-settings');
@@ -143,6 +142,21 @@ await key('Enter'); await sleep(900);
 check('Hop exit row returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
 await go(hopUrl); await key('Escape'); await sleep(900);
 check('Hop esc on the menu returns to the game select', (await js('location.hash')) === '#games');
+// --- Claude Snake (page 1, slot 4) and Claude Lanes (page 2, slot 5): open, red close, exit row, esc
+for (const [name, dir, keys, rows] of [['snake', 'claude-snake', ['ArrowDown', 'ArrowRight'], 4], ['lanes', 'claude-lanes', ['ArrowRight', 'ArrowRight'], 3]]) {
+  const Name = name[0].toUpperCase() + name.slice(1);
+  await go(url + '#games'); for (const k of keys) await key(k); await key('Enter'); await sleep(900);
+  check(`the ${Name} box opens the game`, (await js('location.pathname')).endsWith(`${dir}/index.html`));
+  await shot(`14-${name}-menu`);
+  c = await center('.bar .close'); await click(c.x, c.y); await sleep(900);
+  check(`${Name} red close returns to the game select`, (await js('location.hash')) === '#games' && await view() === 'games');
+  const gameUrl = pathToFileURL(join(root, dir, 'index.html')).href;
+  await go(gameUrl); for (let i = 0; i < rows; i++) await key('ArrowDown');
+  await key('Enter'); await sleep(900);
+  check(`${Name} exit row returns to the game select`, (await js('location.hash')) === '#games' && await view() === 'games');
+  await go(gameUrl); await key('Escape'); await sleep(900);
+  check(`${Name} esc on the menu returns to the game select`, (await js('location.hash')) === '#games');
+}
 await go(chessUrl + '?perft'); await sleep(6000);
 check('Chess move generator passes perft', await js('window.perftResult') === true);
 
@@ -160,16 +174,13 @@ await go(url); await plugIn(); await sleep(800); await key('Escape'); await slee
 check('esc skips the intro', await state() === 'zoomed');
 await go(url + '#menu'); check('#menu starts zoomed in', await state() === 'zoomed' && await view() === 'main');
 
-// --- paging (scratch copy with 6 games)
-await go(pathToFileURL(paged).href + '#games');
-check('page 1/2: only next lit', await js(`prev.getAttribute('aria-disabled') + next.getAttribute('aria-disabled')`) === 'truefalse');
-await shot('18-paged-p1');
+// --- paging with the page buttons (5 games: 2 pages)
+await go(url + '#games');
 c = await center('#next'); await click(c.x, c.y); await sleep(300);
-check('page 2/2: only prev lit', await js(`prev.getAttribute('aria-disabled') + next.getAttribute('aria-disabled')`) === 'falsetrue');
-await shot('19-paged-p2');
+check('next button: page 2/2, only prev lit', await js(`prev.getAttribute('aria-disabled') + next.getAttribute('aria-disabled')`) === 'falsetrue');
+await shot('18-paged-p2');
 c = await center('#prev'); await click(c.x, c.y); await sleep(200);
-for (let i = 0; i < 2; i++) await key('ArrowRight');
-check('arrow keys turn the page at the edge', (await js('pageinfo.textContent')).startsWith('page 2/2'));
+check('prev button: back to page 1/2', (await js('pageinfo.textContent')).startsWith('page 1/2'));
 
 check('no console errors', errors.length === 0, errors.join(' | '));
 console.log(`\n${failed ? failed + ' check(s) failed' : 'all checks passed'}; screenshots in ${shots}`);
