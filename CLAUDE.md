@@ -10,7 +10,7 @@ window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 
 ```
 claude-arcade/
-  index.html            arcade hub: cabinet intro, then the game list (`ls -l ~/games`)
+  index.html            arcade hub: pixel-art cabinet whose screen is the terminal menu + game select
   CLAUDE.md             this file: shared conventions
   claude-<name>/
     index.html          the game, fully self-contained
@@ -18,44 +18,93 @@ claude-arcade/
 ```
 
 - One folder per game, named `claude-<name>` in kebab-case, with `index.html` as its entry point.
-- Every game gets a row in the hub's `.ls` list. Link to `claude-<name>/index.html` (not the bare folder)
-  so the link also works when the file is opened locally.
+- Every game gets an entry in the hub's `GAMES` array (see "Hub intro"). Its `href` points to
+  `claude-<name>/index.html` (not the bare folder), so the link also works when the file is opened
+  locally.
 - Read the game's own `CLAUDE.md` before changing it.
 
 ## Hub intro
 
-The hub (`index.html`) opens on a dark room, not a terminal. It's the one page that starts outside the
-terminal look.
+The hub (`index.html`) opens on a dark room with an 80s arcade cabinet, unplugged. Its CRT screen *is*
+the terminal menu, which is the same terminal-window shell as the games.
 
-- **Scene:** one inline SVG (`viewBox="360 40 740 770"`, `meet`). It shows an original, generic upright
-  cabinet with a `✻ CLAUDE ARCADE` marquee, a wall socket, and a power cord ending in a plug on the floor.
-  The room's wall and floor rectangles extend far past the `viewBox`, so any aspect ratio still shows a
-  room.
-- **The plug is the button:** `#plug` has `role="button"` and `tabindex="0"`, with a 46-unit invisible
-  hit circle. `setPlug(x, y, angle)` moves it and redraws the cord curve from the cabinet base to the
-  plug's tail.
-- **Sequence:** the state goes `off → plugging → on → zoom → menu`.
-  1. Plug-in: about 380 ms, with sparks and a `clack` sound.
-  2. Power-on: the marquee flickers, the coin lights and the CRT beam come on (`thunk`, `whine`, then
-     `chime`).
-  3. At about 1.7 s, the zoom (`.stage` CSS transform scaled so `#glass` covers the viewport, 1.4 s).
-  4. A 0.35 s crossfade to `#menu`, then focus moves to the first game link.
+### Scene
+- **SVG:** one inline SVG (`viewBox="360 40 740 770"`, `meet`). The room's wall and floor extend far
+  past the `viewBox`, so any aspect ratio still shows a room.
+- **Pixel-art cabinet:** an original, generic upright with `shape-rendering="crispEdges"`. Every
+  coordinate is a multiple of 4 (one "pixel" = 4 units), so keep new detail on that grid.
+  - **Body:** wood-grain sides (`#wood` pattern) and black trim.
+  - **Marquee:** backlit block letters, built by `blockRects()`.
+  - **Screen:** a bezel around the CRT `#glass` (492, 192, 216×192).
+  - **Controls:** a stepped control panel, with `[1P]`/`[A]`/`[B]`/`[C]` labels.
+  - **Base:** a coin door with lit `[INSERT COIN]` slots, and kick-plate vents.
+  - Repeated pixels (the grille and vents) are generated in the "cabinet details" block of the script.
+- **Plug and cord:** the plug is the button (`#plug`, `role="button"`, with a 46-unit hit circle).
+  `setPlug(x, y, angle)` moves it and redraws the cord as a bezier snapped to the 4-unit grid, giving
+  pixel stairs.
 
-  All timers go through `later()` so `clearTimers()` can cancel the sequence.
-- **Seamless zoom:** the lit-screen gradient (`#screenGrad`) matches the menu background (`--lit`), so
-  the crossfade doesn't show a seam. Keep the two in sync.
-- **Skipping:**
-  - Esc or `[esc] skip` jumps to the menu.
-  - Enter or Space with nothing focused plugs the cabinet in (or skips once the sequence is running).
-  - `index.html#menu` skips the intro entirely. Use it for "back to arcade" links from games.
-- **Reduced motion:** no flicker, sparks or zoom (the `.instant` end state, then a fade). Without
-  JavaScript, a `<noscript>` style shows the menu directly.
+### States
+The flow is `off → plugging → powering → zoomin → zoomed`. From `zoomed`, exit goes
+`zoomout → on`, and pulling the plug goes `unplugging → off`.
+
+- `body[data-state]` mirrors the state for CSS: hints, skip button, cursor.
+- All timers go through `later()`, so `clearTimers()` can cancel the sequence.
+- **Plug-in:** about 380 ms, with sparks. Then power-on: the marquee flickers, the coin lights come on and
+  the CRT beam expands, then the terminal fades in on the glass. The zoom starts at about 1.9 s and lasts
+  1.4 s.
+- **`on` (zoomed out but powered):** the screen (`#screenBtn`) zooms back in. Pulling the plug powers
+  down: the CRT collapses to a line, then a dot (`.powerdown`, `crtoff`).
+
+### The terminal on the screen (`#tv`)
+- **Mechanism:**
+  - `#tv` is a viewport-sized layer inside `.stage`.
+  - `computeT()` gives the zoom transform `T` that makes `#glass` cover the viewport.
+  - `placeTv(T)` gives `#tv` the inverse, `T⁻¹`, so while unzoomed it sits inside the glass. As `.stage`
+    animates from identity to `T`, the terminal grows to full-screen without ever being swapped.
+- **Zoomed in:** `finishZoomIn()` clears both transforms together. The result looks identical but
+  renders crisp.
+- **Measuring:** `computeT()` must measure with the stage untransformed. When moving the stage, compute
+  `T` first and pass it to `placeTv(T)`.
+- **Inert while unzoomed:** `#tv` is `inert` unless the state is `zoomed`.
+- **Seamless edges:** `#screenGrad` (the lit glass) matches `--lit` (the zoomed background). Keep the
+  two in sync.
+
+### Menu views (one terminal, `section.view[data-view]`)
+- **main:** `start` / `settings` / `exit` rows in the games' `> ` caret style.
+  - ↑↓/W/S move the selection; Enter or Space activates.
+  - Esc on main exits.
+  - Power-on resets the selection to `start`.
+- **settings:** a placeholder `~/.arcaderc`. Replace it when real settings exist.
+- **games:** a 2×2 grid of boxes between `#prev`/`#next`.
+  - The arrows are lit (`aria-disabled="false"`) only when another page exists. ←/→ at the grid's edge
+    also turns the page.
+  - **Game boxes:** a live canvas preview (the game's `preview(ctx, w, h, t)` function), an orange
+    `blockSVG(title)` title, then the id and blurb.
+  - **Empty slots:** padding up to a multiple of 4, filled with under-construction scenes from `SCENES`
+    (three pixel-art designs, in rotation). Picking one shakes the box and prints
+    `Permission denied (under construction)`.
+- **Keys:** handled by `viewKey()`. Enter on a focused button is clicked there (not left to the
+  browser).
+
+### Adding a game
+Append an entry to `GAMES`, in this shape:
+`{id: 'claude-<name>', title: 'NAME', href: 'claude-<name>/index.html', blurb: '…', preview: drawName}`.
+
+- `title` uses the block font (A–Z in `GLYPHS`).
+- `preview` draws one attract-loop frame. See `drawSwing`, which keeps to the game's own look in a few
+  lines.
+- The prompt line's "N games installed" count, the paging and the construction padding all update
+  automatically.
+
+### Other behaviour
+- **Skipping:** Esc or `[esc] skip` in the room jumps straight to the zoomed menu. Enter or Space with
+  nothing focused plugs the cabinet in (or skips once it's running). `index.html#menu` starts zoomed in;
+  use it for "back to arcade" links from games.
+- **Reduced motion:** no flicker, sparks, zoom or preview animation. Without JavaScript, a `<noscript>`
+  style shows the terminal with a direct link to the game.
 - **Sound:** the same WebAudio `tone()`/`sfx` pattern as the games. Mute is stored as `claude-arcade-mute`;
-  toggle it with M or the `[M]` button.
-- **Menu logo:** `drawLogo()` builds it as SVG rects from the 5×5 bitmaps. Add any new letters there.
-  Don't use `█` text; it renders unevenly.
-- **Adding a game:** add its row to `.ls` and update the "N games installed" count. The intro needs no
-  changes.
+  toggle it with M or `[M]`.
+- **Block letters:** never use `█` text, which renders unevenly; use `blockRects()`/`blockSVG()`.
 
 ## Tech rules
 
@@ -80,8 +129,9 @@ terminal look.
 
 ## Terminal style (the house look)
 
-Every game is a terminal emulator window, and so is the hub's menu (its intro scene is the one
-exception). Copy the shell from `claude-swing/index.html` (CSS at the top) or from the hub's menu.
+Every game is a terminal emulator window, and so is the hub's menu, which is shown on the cabinet's CRT
+(the room around the cabinet is the one exception). Copy the shell from `claude-swing/index.html` (CSS
+at the top) or from the hub's `#tv`.
 
 - **Page:** background `light-dark(#cfd4da, #050607)`. The window is centred with padding `clamp(8px,3vw,32px)`.
 - **Window `.term`:** `width: min(1100px, 100%)`, background `#0d0f12`, `border-radius: 10px`, shadow
@@ -194,5 +244,5 @@ renamed.
   2. Copy the terminal shell.
   3. Set the title bar to `claude@<name>: ~/games — zsh` and the prompt line HUD.
   4. Pick the localStorage prefix `claude-<name>-`.
-  5. Add a hub row and update the hub's "N games installed" count.
+  5. Add a `GAMES` entry in the hub, with a `preview` function (see "Adding a game").
   6. Add the game's `CLAUDE.md`.
