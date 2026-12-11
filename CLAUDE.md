@@ -12,6 +12,8 @@ window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 claude-arcade/
   index.html            arcade hub: pixel-art cabinet whose screen is the terminal menu + game select
   CLAUDE.md             this file: shared conventions
+  tests/hub-walkthrough.mjs   headless Chrome walkthrough of the hub and the way back from games
+  screenshots/          written by the walkthrough (git-ignored)
   claude-<name>/
     index.html          the game, fully self-contained
     CLAUDE.md           game-specific notes: mechanics, tuning, known issues
@@ -35,7 +37,11 @@ the terminal menu, which is the same terminal-window shell as the games.
   coordinate is a multiple of 4 (one "pixel" = 4 units), so keep new detail on that grid.
   - **Body:** wood-grain sides (`#wood` pattern) and black trim.
   - **Marquee:** backlit block letters, built by `blockRects()`.
-  - **Screen:** a bezel around the CRT `#glass` (492, 192, 216×192).
+  - **3D:** the right side and top are drawn by `drawSide()` (`#side3d`) in oblique projection: going back
+    moves 88 right and 32 up, built from 4-unit columns so receding edges are pixel stairs.
+  - **Screen:** a bezel around the CRT `#glass`. `layoutGlass()` gives every `.gl` rect the browser
+    window's aspect ratio, fitted inside a 216×192 box centred at (600, 288), so the zoomed terminal fills
+    the window with no bars. `computeT()` calls it, so resizing keeps it in step.
   - **Controls:** a stepped control panel, with `[1P]`/`[A]`/`[B]`/`[C]` labels.
   - **Base:** a coin door with lit `[INSERT COIN]` slots, and kick-plate vents.
   - Repeated pixels (the grille and vents) are generated in the "cabinet details" block of the script.
@@ -65,6 +71,7 @@ The flow is `off → plugging → powering → zoomin → zoomed`. From `zoomed`
   renders crisp.
 - **Measuring:** `computeT()` must measure with the stage untransformed. When moving the stage, compute
   `T` first and pass it to `placeTv(T)`.
+- **Red light:** the hub's red title-bar dot (`#close`) is exit, like the `exit` row.
 - **Inert while unzoomed:** `#tv` is `inert` unless the state is `zoomed`.
 - **Seamless edges:** `#screenGrad` (the lit glass) matches `--lit` (the zoomed background). Keep the
   two in sync.
@@ -98,8 +105,10 @@ Append an entry to `GAMES`, in this shape:
 
 ### Other behaviour
 - **Skipping:** Esc or `[esc] skip` in the room jumps straight to the zoomed menu. Enter or Space with
-  nothing focused plugs the cabinet in (or skips once it's running). `index.html#menu` starts zoomed in;
-  use it for "back to arcade" links from games.
+  nothing focused plugs the cabinet in (or skips once it's running). `index.html#menu` starts zoomed in
+  on the main menu, and `index.html#games` on the game select.
+- **Way back from a game:** every game links to `../index.html#games` from an `exit` row on its menu,
+  Esc on its menu, and its red title-bar dot (an `<a class="close">`).
 - **Reduced motion:** no flicker, sparks, zoom or preview animation. Without JavaScript, a `<noscript>`
   style shows the terminal with a direct link to the game.
 - **Sound:** the same WebAudio `tone()`/`sfx` pattern as the games. Mute is stored as `claude-arcade-mute`;
@@ -137,7 +146,7 @@ at the top) or from the hub's `#tv`.
 - **Window `.term`:** `width: min(1100px, 100%)`, background `#0d0f12`, `border-radius: 10px`, shadow
   `0 30px 80px -20px #000a, 0 0 0 1px #ffffff14`.
 - **Title bar `.bar`:** background `#1c1f24` with a `#000` bottom border. Three 12px "traffic light" dots
-  (`#ff5f57`, `#febc2e`, `#28c840`), then a centred title `claude@<game>: ~/games — zsh`
+  (`#ff5f57`, `#febc2e`, `#28c840`); the red one is a close link back to the hub's game select. Then a centred title `claude@<game>: ~/games — zsh`
   (13px, `#8b949e`).
 - **Screen:** the game canvas (or content), with a CRT overlay on `::after`:
   `repeating-linear-gradient(#0000 0 2px, #0000002e 2px 3px)` scanlines plus a radial vignette to `#0007`.
@@ -228,7 +237,10 @@ renamed.
 
 ## Workflow
 
-- **No test suite.** Verify every change by:
+- **Hub walkthrough:** `node tests/hub-walkthrough.mjs` drives the hub (and Swing's way back) in
+  headless Chrome, prints one line per check and saves screenshots to `screenshots/`. Run it after
+  changing the hub or a game's menu. Keep test and screenshot output inside this folder.
+- **Otherwise no test suite.** Verify every change by:
   1. Syntax-checking the script. Run from the repo root in Git Bash, changing the game folder as needed:
      ```bash
      sed -n '/^<script>$/,/^<\/script>$/p' claude-swing/index.html | sed '1d;$d' > "$TEMP/check.js" && node --check "$TEMP/check.js"
@@ -244,5 +256,6 @@ renamed.
   2. Copy the terminal shell.
   3. Set the title bar to `claude@<name>: ~/games — zsh` and the prompt line HUD.
   4. Pick the localStorage prefix `claude-<name>-`.
-  5. Add a `GAMES` entry in the hub, with a `preview` function (see "Adding a game").
-  6. Add the game's `CLAUDE.md`.
+  5. Add an `exit` menu row, Esc on the menu and a red close link, all to `../index.html#games`.
+  6. Add a `GAMES` entry in the hub, with a `preview` function (see "Adding a game").
+  7. Add the game's `CLAUDE.md`.
