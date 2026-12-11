@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Hop</title>
+<meta name="claude:search" content="An endless vertical jumper drawn inside a terminal window. A small orange Claude figure bounces forever; steer it with the arrow keys or A and D (wrapping round the screen) or by following the mouse, and press space or click to fire code nuggets straight up at monsters shaped like other AI logos. Springs, --force, async, sudo and nice power-ups help; deprecated platforms crumble, tmp platforms vanish and /dev/null holes swallow you. Difficulty rises with height and the best runs are saved locally.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful hacker toy, terse terminal copy
+   IDEA: a game running inside a terminal emulator window
+   PICTURE: a portrait column of ASCII platforms, a bouncing orange Claude figure, code nuggets fired upward
+   COLOUR and TYPE: near-black console, Claude orange, green platforms, magenta power-ups; JetBrains Mono
+   LAYOUT: one centered window, title bar, game, prompt line */
+:root{color-scheme:light dark;--bg:light-dark(#cfd4da,#050607);--ink:light-dark(#1b1e22,#c9d1d9)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;overflow-x:clip;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+.term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
+.bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
+.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+/* the red light closes the game and returns to the arcade's game select */
+.bar .close{width:12px;height:12px;border-radius:50%;display:grid;place-items:center;flex:none;background:#ff5f57;color:#0000;font:700 10px/1 sans-serif;text-decoration:none}
+.bar .close:hover,.bar .close:focus-visible{color:#5a0f0a;outline:none;box-shadow:0 0 0 2px #ff5f5755}
+.bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* taller than the side-scrollers: the world is a portrait column */
+.screen{position:relative;height:clamp(420px,calc(100vh - 150px),780px);cursor:default;touch-action:none;user-select:none;-webkit-user-select:none}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
+.prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
+.cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.cur{animation:none}}
+@media(max-width:600px){.prompt{font-size:13px}.bar span{margin-right:0}}
+</style>
+</head>
+<body>
+<div class="term">
+  <div class="bar"><a class="close" href="../index.html#games" title="close: back to the game select" aria-label="Close Claude Hop and go back to the arcade game select">×</a><i></i><i></i><span>claude@hop: ~/games — zsh</span></div>
+  <div class="screen" id="screen"><canvas id="c" role="img" aria-label="Claude Hop: a small orange figure bouncing up an endless column of platforms. Steer with the arrow keys, A and D, or the mouse; space or click fires upward."></canvas></div>
+  <div class="prompt"><span class="u">claude@hop</span>:<span class="p">~</span>$ score <b id="score">0</b> · <b id="height">0</b>m · lvl <b id="lvl">1</b> · kills <b id="kills">0</b> · best <b id="best">0</b><span class="cur"></span></div>
+</div>
+<script>
+{
+'use strict';
+// ---------- constants & state ----------
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d'), screen = $('screen');
+const hud = {score: $('score'), height: $('height'), lvl: $('lvl'), kills: $('kills'), best: $('best')}, hudCache = {};
+const WW = 400, VH = 640;                 // the world is a portrait column WW wide; VH of it is visible
+const G = 1400, JUMP = 820, SPRING = 1180; // JUMP gives a ~240 px apex; SPRING about twice that
+const MAXVX = 380, ACC = 2600, FRICTION = 10;
+const FORCE_V = 1050, ASYNC_V = 560, FORCE_T = 3, ASYNC_T = 4, NICE_T = 5;
+const SHOT_V = 900, SHOT_CD = 0.22, MAX_SHOTS = 4;
+const START_Y = VH - 70, MAXGAP = 205, LVL_M = 500, READY = 3;
+const C = {bg:'#0d0f12', grid:'#ffffff0b', ink:'#c9d1d9', dim:'#5c6370', orange:'#d97757', cyan:'#5fd7d7', green:'#87d75f', red:'#ff5f5f', wall:'#4b525c', yellow:'#e5c07b', magenta:'#c678dd'};
+const FONT = '"JetBrains Mono",ui-monospace,Consolas,monospace';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NUGGETS = ['{ }', ';', '</>', '=>', '()', '0x1F', '&&', '[]'];
+const PUPS = {
+  force: {label: '[--force]', msg: 'git push --force: liftoff'},
+  async: {label: '[async]', msg: 'async: floating up'},
+  sudo: {label: '[sudo]', msg: 'sudo: shield armed'},
+  nice: {label: '[nice]', msg: 'nice: slow-mo 5s'},
+};
+// the player: a small blocky Claude figure (e = eye position; eyes are drawn separately so they can look around)
+const FIG = ['.#########.', '.#########.', '.#########.', '###########', '.#########.', '.#########.', '.#.#...#.#.', '.#.#...#.#.'];
+const PXS = 2.8, FIG_W = FIG[0].length * PXS, FIG_H = FIG.length * PXS, HALF = FIG_W / 2 - 2, FEET = FIG_H / 2;
+// monsters: tiny pixel caricatures of other AI models' logos
+const MON = {
+  sparkle: {name: 'gemini', hp: 1, pts: 100, cell: 3, bmp: ['....#....', '....#....', '...###...', '..#####..', '#########', '..#####..', '...###...', '....#....', '....#....'],
+    col: r => ['#5fafff', '#5fafff', '#6fa0f5', '#7f92ee', '#8f84e6', '#9f76df', '#ad6bd9', '#bb62d4', '#c678dd'][r]},
+  knot: {name: 'gpt', hp: 2, pts: 200, cell: 3, bmp: ['..####..', '.##..##.', '##.##.##', '#.#..#.#', '#.#..#.#', '##.##.##', '.##..##.', '..####..'], col: () => '#d0d7de'},
+  inf: {name: 'meta', hp: 3, pts: 300, cell: 3, bmp: ['.###....###.', '#...#..#...#', '#....##....#', '#....##....#', '#...#..#...#', '.###....###.'], col: () => '#5fafff'},
+};
+for (const k in MON) { const m = MON[k]; m.w = m.bmp[0].length * m.cell; m.h = m.bmp.length * m.cell; }
+
+let scale = 1, dpr = 1, viewW = WW, offY = 0, colX = 0;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = screen.clientWidth, h = screen.clientHeight;
+  if (!w || !h) return;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  scale = Math.min(h / VH, w / WW); viewW = w / scale;
+  offY = (h - VH * scale) / 2; colX = (viewW - WW) / 2; // the column is centred; the rest is gutter
+}
+const ro = new ResizeObserver(resize); ro.observe(screen); resize();
+
+let state = 'menu', menuSel = 0, menuT = 0, uiHits = [], mouse = null;
+let p, plats, monsters, holes, shots, lastPathX, parts = [], floats = [], camY, genY, nextMonY, minY, bonus, kills, gameT, deadT, deadWhy;
+let pw, shotCD, lvlShown, lvlMsgT, readyT, shake = 0, lastRank = -1;
+let ctrl = 'keys', ptrTouch = matchMedia('(pointer: coarse)').matches, ptrX = null, ptrAnchor = null, lastPtr = null; // steering: whichever of keys / pointer was used last
+const steerKeys = new Set(), touches = new Map();
+
+// ---------- storage ----------
+function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let best = +load('claude-hop-best', 0) || 0, muted = !!load('claude-hop-mute', false), top5 = load('claude-hop-top', []);
+if (!Array.isArray(top5)) top5 = [];
+top5 = top5.filter(e => e && typeof e === 'object' && [e.score, e.height, e.kills, e.lvl].every(Number.isFinite) && typeof e.date === 'string').slice(0, 5);
+
+// ---------- audio ----------
+let actx = null;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (muted || !actx) return;
+  const t = actx.currentTime + (delay || 0), o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol || 0.04, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  bounce: h => { const f = 260 + Math.min(h, 3000) / 12; tone(f, 0.09, 'square', 0.025, f * 1.6); },
+  spring: () => tone(260, 0.3, 'triangle', 0.055, 1250),
+  shoot: () => tone(1250, 0.05, 'square', 0.02, 620),
+  hit: () => tone(210, 0.06, 'square', 0.04, 140),
+  kill: () => { tone(520, 0.07, 'square', 0.04, 260); tone(140, 0.2, 'sawtooth', 0.035, 60, 0.05); },
+  stomp: () => tone(180, 0.12, 'square', 0.05, 520),
+  pup: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.08, 'square', 0.035, 0, i * 0.06)),
+  force: () => tone(90, 0.8, 'sawtooth', 0.03, 400),
+  crumble: () => tone(170, 0.22, 'sawtooth', 0.035, 60),
+  vanish: () => tone(900, 0.08, 'triangle', 0.03, 400),
+  shield: () => tone(300, 0.3, 'triangle', 0.06, 900),
+  lvl: () => [392, 523, 659, 784].forEach((f, i) => tone(f, 0.1, 'triangle', 0.05, 0, i * 0.08)),
+  suck: () => tone(700, 0.7, 'sawtooth', 0.05, 40),
+  die: () => tone(440, 0.6, 'sawtooth', 0.06, 55),
+  menu: () => tone(660, 0.03, 'square', 0.03),
+};
+function toggleMute() { muted = !muted; save('claude-hop-mute', muted); if (!muted) { audio(); sfx.menu(); } }
+
+// ---------- helpers ----------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
+const pick = a => a[Math.floor(Math.random() * a.length)];
+const heightAt = y => (START_Y - FEET - y) / 10;                // metres above the start
+const diff = y => 1 - Math.exp(-Math.max(0, heightAt(y)) / 2000); // 0 at the start, ~0.22 at 500 m, ~0.63 at 2000 m
+const height = () => Math.max(0, Math.floor(heightAt(minY)));
+const score = () => height() + bonus;
+const curLvl = () => 1 + Math.floor(height() / LVL_M);
+const wrapDx = (a, b) => { let d = Math.abs(a - b) % WW; return Math.min(d, WW - d); }; // horizontal distance across the wrap
+const flying = () => pw.force > 0 || pw.async > 0;
+function burst(x, y, n, col, ch, pow) {
+  for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(80, pow || 320); parts.push({x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 120, life: rnd(0.4, 0.8), col, ch: ch || (Math.random() < 0.5 ? '*' : '·')}); }
+}
+function float(x, y, txt, col) { floats.push({x, y, txt, col, life: 1.2}); }
+function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
+// ---------- world ----------
+function mkPlat(x, y, w, type, d) {
+  const pl = {x, y, w, type};
+  if (type === 'move') pl.vx = (Math.random() < 0.5 ? -1 : 1) * rnd(lerp(50, 90, d), lerp(80, 160, d));
+  return pl;
+}
+function reset() {
+  p = {x: WW / 2, y: START_Y - FEET, vx: 0, vy: 0, face: 1, sq: 0, fireT: 0, immune: 0};
+  plats = [Object.assign(mkPlat(WW / 2, START_Y, 150, 'normal', 0), {path: true})];
+  monsters = []; holes = []; shots = []; parts = []; floats = [];
+  camY = 0; genY = START_Y; lastPathX = WW / 2; nextMonY = START_Y - 1500; minY = p.y; bonus = 0; kills = 0; gameT = 0; deadT = 0; deadWhy = '';
+  pw = {force: 0, async: 0, sudo: false, nice: 0}; shotCD = 0; lvlShown = 1; lvlMsgT = 0; shake = 0;
+  generate();
+}
+
+// one "path" platform per step, always reachable from the last; extras, decoys, holes and monsters around it
+function generate() {
+  while (genY > camY - 160) {
+    const d = diff(genY), hm = heightAt(genY);
+    const gap = Math.min(MAXGAP, rnd(lerp(55, 120, d), lerp(95, MAXGAP, d)));
+    const y = genY - gap, w = Math.round(rnd(lerp(70, 50, d), lerp(92, 64, d)));
+    const x = rnd(w / 2 + 4, WW - w / 2 - 4), r = Math.random();
+    let type = 'normal';
+    if (hm > 60) {
+      const pm = lerp(0.04, 0.38, d), pt = lerp(0.03, 0.2, d);
+      if (r < pm) type = 'move'; else if (r < pm + pt) type = 'tmp';
+    }
+    const pl = mkPlat(x, y, w, type, d), prevX = lastPathX; pl.path = true; lastPathX = x;
+    if (type === 'normal' && Math.random() < lerp(0.12, 0.05, d)) pl.spring = {dx: rnd(-w / 2 + 8, w / 2 - 8), sq: 0};
+    else if (type !== 'tmp' && hm > 150 && !plats.some(q => q.pup) && Math.random() < 0.035) pl.pup = pick(Object.keys(PUPS));
+    plats.push(pl);
+    const ew = Math.round(rnd(54, 80));
+    if (gap > 80 && Math.random() < lerp(0.55, 0.1, d)) plats.push(mkPlat(rnd(ew / 2 + 4, WW - ew / 2 - 4), y + gap * rnd(0.35, 0.65), ew, 'normal', d));
+    if (hm > 100 && Math.random() < lerp(0.06, 0.45, d)) plats.push(mkPlat(rnd(ew / 2 + 4, WW - ew / 2 - 4), y + gap * rnd(0.3, 0.7), ew, 'dep', d));
+    // a /dev/null hole well to the side of this path platform, never near another hole
+    if (hm > 300 && Math.random() < lerp(0, 0.12, d) && holes.every(h => h.y - y > 400)) {
+      const lo = x < WW / 2 ? x + 130 : 24, hi = x < WW / 2 ? WW - 24 : x - 130;
+      const hx = rnd(lo, hi);
+      if (hi > lo && Math.abs(hx - prevX) > 90) { // and clear of the path platform below, which you bounce up from
+        const h = {x: hx, y: y + gap * 0.5, r: 20};
+        plats = plats.filter(q => q.path || Math.hypot(q.x - h.x, q.y - h.y) > 60);
+        holes.push(h);
+      }
+    }
+    if (y < nextMonY) {
+      if (d >= 0.3 || monsters.every(m => m.y > camY + VH)) { spawnMonster(y + gap * 0.5, d); nextMonY = y - rnd(lerp(1400, 500, d), lerp(2200, 900, d)); }
+      else nextMonY = y - 300;
+    }
+    genY = y;
+  }
+  const cut = camY + VH + 80;
+  if (plats.some(q => q.y > cut || q.gone)) plats = plats.filter(q => q.y <= cut && !q.gone);
+  if (monsters.some(m => m.y > cut)) monsters = monsters.filter(m => m.y <= cut);
+  if (holes.some(h => h.y > cut)) holes = holes.filter(h => h.y <= cut);
+}
+function spawnMonster(y, d) {
+  const kinds = ['sparkle'];
+  if (d > 0.08) kinds.push('knot');
+  if (d > 0.2) kinds.push('inf');
+  const kind = pick(kinds), M = MON[kind];
+  monsters.push({kind, bx: rnd(M.w / 2 + 50, WW - M.w / 2 - 50), by: y, x: 0, y, hp: M.hp, ph: rnd(0, 7), flash: 0, spd: lerp(0.8, 1.6, d)});
+}
+function moveMonster(m) {
+  const M = MON[m.kind], t = gameT * m.spd + m.ph;
+  if (m.kind === 'sparkle') { m.x = WW / 2 + Math.sin(t) * (WW / 2 - M.w / 2 - 6); m.y = m.by; }
+  else if (m.kind === 'knot') { m.x = m.bx + Math.sin(t * 1.3) * 12; m.y = m.by + Math.sin(t * 2) * 9; }
+  else { m.x = m.bx + Math.sin(t * 0.9) * 46; m.y = m.by + Math.sin(t * 1.8) * 22; }
+}
+
+// ---------- input ----------
+const LEFT = ['ArrowLeft', 'KeyA'], RIGHT = ['ArrowRight', 'KeyD'], FIRE = ['Space', 'Enter', 'ArrowUp', 'KeyW'];
+const ARCADE = '../index.html#games'; // the arcade hub's game select
+const MENU_ROWS = 4;
+function begin() { reset(); state = 'ready'; readyT = READY; }
+function toMenu() { reset(); state = 'menu'; menuT = 0; }
+function pause() { if (state === 'play' || state === 'ready') { state = 'paused'; steerKeys.clear(); } }
+function resume() { if (state === 'paused') state = readyT > 0 ? 'ready' : 'play'; }
+function exitToArcade() { location.href = ARCADE; }
+function activate(i) {
+  sfx.menu();
+  if (i === 0) begin();
+  else if (i === 1) state = 'scores';
+  else if (i === 2) toggleMute();
+  else exitToArcade();
+}
+function useKeys() { ctrl = 'keys'; ptrAnchor = lastPtr; }
+function fire() {
+  if (state !== 'play' || shotCD > 0 || shots.length >= MAX_SHOTS) return;
+  shots.push({x: p.x, y: p.y - FEET, txt: pick(NUGGETS)});
+  shotCD = SHOT_CD; p.fireT = 0.15; sfx.shoot();
+}
+
+addEventListener('keydown', e => {
+  audio();
+  const k = e.code;
+  if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault();
+  if (k === 'KeyM') { if (!e.repeat) toggleMute(); return; } // mute works on every screen
+  const steer = LEFT.includes(k) || RIGHT.includes(k);
+  if (steer) steerKeys.add(k);
+  if (state === 'menu') {
+    if (e.repeat) return;
+    if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + MENU_ROWS - 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'ArrowDown' || k === 'KeyS') { menuSel = (menuSel + 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'Escape') exitToArcade();
+    else if (k === 'Space' || k === 'Enter') activate(menuSel);
+    return;
+  }
+  if (state === 'scores') { if (['Escape', 'Space', 'Enter', 'Backspace', 'KeyQ'].includes(k)) { state = 'menu'; sfx.menu(); } return; }
+  if (state === 'paused') { if (k === 'KeyP' || k === 'Escape' || (FIRE.includes(k) && !e.repeat)) resume(); else if (k === 'KeyQ') toMenu(); return; }
+  if (state === 'dead') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if (FIRE.includes(k) && !e.repeat && deadT > 0.4) begin(); return; }
+  if (state === 'ready') {
+    if (k === 'Escape' || k === 'KeyQ') toMenu();
+    else if (k === 'KeyP') pause();
+    else if (steer) { useKeys(); readyT = 0; }
+    else if (FIRE.includes(k) && !e.repeat) readyT = 0;
+    return;
+  }
+  if (state === 'play') {
+    if (k === 'KeyP' || k === 'Escape') { pause(); return; }
+    if (steer) useKeys();
+    if (FIRE.includes(k) && !e.repeat) fire();
+  }
+});
+addEventListener('keyup', e => steerKeys.delete(e.code));
+
+function toWorld(e) {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left) / scale, y = (e.clientY - r.top - offY) / scale;
+  return {x, y, wx: Math.max(0, Math.min(WW, x - colX))};
+}
+function hitAt(x, y) { for (const h of uiHits) if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; return null; }
+screen.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault(); audio();
+  const w = toWorld(e); mouse = {x: w.x, y: w.y};
+  const h = hitAt(w.x, w.y);
+  if (h) { h.act(); return; }
+  if (e.pointerType !== 'mouse') {
+    touches.set(e.pointerId, {t: performance.now(), x: e.clientX, y: e.clientY, moved: false});
+    try { screen.setPointerCapture(e.pointerId); } catch (err) {}
+  }
+  if (state === 'scores') { state = 'menu'; sfx.menu(); return; }
+  if (state === 'paused') { resume(); return; }
+  if (state === 'ready') { readyT = 0; return; }
+  if (state === 'dead') { if (deadT > 0.4) begin(); return; }
+  if (state === 'play' && e.pointerType === 'mouse') fire();
+});
+screen.addEventListener('pointermove', e => {
+  const w = toWorld(e); mouse = {x: w.x, y: w.y};
+  const h = hitAt(w.x, w.y);
+  if (h && h.row !== undefined && h.row !== menuSel && state === 'menu') { menuSel = h.row; sfx.menu(); }
+  screen.style.cursor = h ? 'pointer' : state === 'play' ? 'crosshair' : 'default';
+  if (e.pointerType === 'mouse') {
+    lastPtr = {x: e.clientX, y: e.clientY}; ptrX = w.wx; ptrTouch = false;
+    // a mouse that moves 3 px since the keys took over takes control back
+    if (ctrl !== 'pointer') {
+      if (!ptrAnchor) ptrAnchor = lastPtr;
+      else if (Math.hypot(lastPtr.x - ptrAnchor.x, lastPtr.y - ptrAnchor.y) >= 3) ctrl = 'pointer';
+    }
+  } else {
+    const t = touches.get(e.pointerId);
+    if (!t) return;
+    if (!t.moved && Math.hypot(e.clientX - t.x, e.clientY - t.y) > 10) t.moved = true;
+    if (t.moved) { ptrX = w.wx; ctrl = 'pointer'; ptrTouch = true; }
+  }
+});
+screen.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') mouse = null; });
+function endTouch(e, tap) {
+  audio();
+  const t = touches.get(e.pointerId);
+  if (!t) return;
+  touches.delete(e.pointerId);
+  if (tap && !t.moved && performance.now() - t.t < 250) fire(); // a short tap fires; a drag steers
+}
+addEventListener('pointerup', e => endTouch(e, true));
+addEventListener('pointercancel', e => endTouch(e, false));
+addEventListener('blur', () => { pause(); steerKeys.clear(); });
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+// ---------- physics ----------
+function steer(dt) {
+  if (ctrl === 'keys') {
+    const dir = (RIGHT.some(k => steerKeys.has(k)) ? 1 : 0) - (LEFT.some(k => steerKeys.has(k)) ? 1 : 0);
+    if (dir) { p.vx = Math.max(-MAXVX, Math.min(MAXVX, p.vx + dir * ACC * dt)); p.face = dir; }
+    else p.vx *= Math.exp(-FRICTION * dt);
+  } else if (ptrX !== null) {
+    // follow the pointer exactly, but never faster than MAXVX (the direct way, no wrapping)
+    const dx = ptrX - p.x;
+    p.vx = Math.abs(dx) <= MAXVX * dt ? dx / dt : Math.sign(dx) * MAXVX;
+    if (Math.abs(dx) > 2) p.face = Math.sign(dx);
+  }
+}
+function land(pl) {
+  if (pl.type === 'dep') { // deprecated: crumbles, no bounce
+    pl.broken = true; pl.fall = 0; sfx.crumble(); burst(pl.x, pl.y, 8, C.dim, '-', 160);
+    return false;
+  }
+  p.y = pl.y - FEET; p.sq = 1;
+  if (pl.spring && wrapDx(p.x, pl.x + pl.spring.dx) < 14) { p.vy = -SPRING; pl.spring.sq = 1; sfx.spring(); burst(p.x, pl.y, 8, C.green); }
+  else { p.vy = -JUMP; sfx.bounce(height()); }
+  if (pl.type === 'tmp') { pl.gone = true; burst(pl.x, pl.y, 10, C.yellow, '·', 200); sfx.vanish(); }
+  return true;
+}
+function killMonster(m, how) {
+  const M = MON[m.kind];
+  monsters.splice(monsters.indexOf(m), 1);
+  bonus += M.pts; kills++;
+  burst(m.x, m.y, 16, M.col(Math.floor(M.bmp.length / 2)), '#', 300);
+  float(m.x, m.y - 24, `kill -9 ${M.name} +${M.pts}`, C.yellow);
+  if (how === 'stomp') sfx.stomp(); else sfx.kill();
+}
+
+function step(dt) {
+  gameT += dt;
+  const live = state === 'play';
+  if (live) steer(dt); else p.vx = 0;
+  shotCD = Math.max(0, shotCD - dt); p.fireT = Math.max(0, p.fireT - dt); p.sq = Math.max(0, p.sq - dt * 6);
+  if (live) { pw.force = Math.max(0, pw.force - dt); pw.async = Math.max(0, pw.async - dt); }
+
+  const prevY = p.y;
+  if (pw.force > 0) p.vy = -FORCE_V;
+  else if (pw.async > 0) p.vy = -ASYNC_V;
+  else p.vy += G * dt;
+  p.x += p.vx * dt; p.y += p.vy * dt;
+  p.x = ((p.x % WW) + WW) % WW; // wrap round the sides
+
+  for (const pl of plats) {
+    if (pl.vx) {
+      pl.x += pl.vx * dt;
+      if (pl.x < pl.w / 2) { pl.x = pl.w / 2; pl.vx = -pl.vx; } else if (pl.x > WW - pl.w / 2) { pl.x = WW - pl.w / 2; pl.vx = -pl.vx; }
+    }
+    if (pl.broken) { pl.fall += G * dt; pl.y += pl.fall * dt; }
+    if (pl.spring) pl.spring.sq = Math.max(0, pl.spring.sq - dt * 5);
+  }
+
+  // one-way platforms: land only while falling, when the feet cross the top
+  if (p.vy > 0 && !flying()) {
+    const fp = prevY + FEET, f = p.y + FEET;
+    for (const pl of plats) {
+      if (pl.broken || pl.gone || fp > pl.y + 1 || f < pl.y) continue;
+      if (wrapDx(p.x, pl.x) < pl.w / 2 + HALF - 4 && land(pl)) break;
+    }
+  }
+
+  // power-ups sit on their platform
+  for (const pl of plats) {
+    if (!pl.pup || pl.broken || pl.gone || !live) continue;
+    if (wrapDx(p.x, pl.x) < 28 && Math.abs(p.y - (pl.y - 16)) < 26) {
+      const k = pl.pup; pl.pup = null;
+      if (k === 'force') { pw.force = FORCE_T; sfx.force(); } else if (k === 'async') { pw.async = ASYNC_T; sfx.pup(); }
+      else if (k === 'sudo') { pw.sudo = true; sfx.pup(); } else { pw.nice = NICE_T; sfx.pup(); }
+      float(pl.x, pl.y - 34, PUPS[k].msg, C.magenta); burst(pl.x, pl.y - 16, 12, C.magenta);
+    }
+  }
+
+  // shots
+  for (let i = shots.length - 1; i >= 0; i--) {
+    const s = shots[i];
+    s.y -= SHOT_V * dt;
+    if (s.y < camY - 40) { shots.splice(i, 1); continue; }
+    const m = monsters.find(m => Math.abs(m.x - s.x) < MON[m.kind].w / 2 + 8 && Math.abs(m.y - s.y) < MON[m.kind].h / 2 + 8);
+    if (m) {
+      shots.splice(i, 1);
+      if (--m.hp <= 0) killMonster(m, 'shot'); else { m.flash = 0.12; sfx.hit(); burst(s.x, s.y, 4, C.yellow, '·', 140); }
+    }
+  }
+
+  // monsters
+  for (const m of [...monsters]) {
+    moveMonster(m); m.flash = Math.max(0, m.flash - dt);
+    if (!live) continue;
+    const M = MON[m.kind];
+    if (wrapDx(p.x, m.x) > M.w / 2 + HALF - 2 || Math.abs(p.y - m.y) > M.h / 2 + FEET - 2) continue;
+    if (flying()) { killMonster(m, 'shot'); continue; }
+    if (p.vy > 0 && p.y < m.y - M.h * 0.15) { killMonster(m, 'stomp'); p.vy = -JUMP; p.sq = 1; continue; } // stomped from above
+    if (gameT < p.immune) continue;
+    if (pw.sudo) { pw.sudo = false; p.immune = gameT + 1; sfx.shield(); float(p.x, p.y - 30, 'sudo: saved', C.cyan); continue; }
+    die(`killed by ${M.name}`); return;
+  }
+
+  if (!live) return;
+  // /dev/null holes pull you in (unless you're flying past)
+  for (const h of holes) {
+    const d = Math.hypot(wrapDx(p.x, h.x), p.y - h.y);
+    if (!flying() && d < h.r + 8) { burst(h.x, h.y, 14, C.red, '@', 200); sfx.suck(); die('sucked into /dev/null'); return; }
+  }
+  if (p.y - FEET > camY + VH + 10) die('fell into /dev/null');
+}
+
+function die(why) {
+  if (state !== 'play') return;
+  state = 'dead'; deadT = 0; deadWhy = why; shake = 10; lastRank = -1; pw.force = pw.async = 0;
+  if (!why.startsWith('fell')) { sfx.die(); burst(p.x, p.y, 18, C.red, '#', 380); p.vy = -300; } else sfx.die();
+  const e = {score: score(), height: height(), kills, lvl: curLvl(), date: today()};
+  top5.push(e); top5.sort((a, b) => b.score - a.score); top5 = top5.slice(0, 5);
+  lastRank = top5.indexOf(e); save('claude-hop-top', top5);
+  if (e.score > best) { best = e.score; save('claude-hop-best', best); }
+}
+
+// ---------- drawing ----------
+function text(s, x, y, col, size, align, glow, bold) {
+  ctx.font = `${bold ? '700 ' : ''}${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = align || 'left';
+  if (glow) { ctx.shadowColor = col; ctx.shadowBlur = glow; }
+  ctx.fillText(s, x, y);
+  if (glow) ctx.shadowBlur = 0;
+}
+function box(x, y, w, h) { ctx.fillStyle = '#0d0f12ee'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = '#ffffff22'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); }
+function hovered(x, y, w, h) { return mouse && mouse.x >= x && mouse.x <= x + w && Math.abs(mouse.y - y) <= h / 2; }
+function button(label, x, y, act, align, size, col) {
+  size = size || 14; ctx.font = `700 ${size}px ${FONT}`;
+  const w = ctx.measureText(label).width + 22, h = size + 16;
+  const bx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  const hov = hovered(bx, y, w, h);
+  if (hov) { ctx.fillStyle = '#d9775726'; ctx.fillRect(bx, y - h / 2, w, h); ctx.strokeStyle = C.orange; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, y - h / 2 + 0.5, w - 1, h - 1); }
+  text(label, bx + w / 2, y, hov ? '#ffffff' : (col || C.ink), size, 'center', hov ? 8 : 0, true);
+  uiHits.push({x: bx, y, w, h, act});
+}
+function buttonPair(a, b, cx, y, size) { button(a[0], cx - 8, y, a[1], 'right', size, a[2]); button(b[0], cx + 8, y, b[1], 'left', size, b[2]); }
+function bar(f) { const n = Math.round(Math.max(0, Math.min(1, f)) * 10); return '█'.repeat(n) + '░'.repeat(10 - n); }
+function scoreLine(e, i) { return `${String(i + 1).padStart(2)}  ${e.date}  ${String(e.score).padStart(6)}pts  ${String(e.height).padStart(5)}m  ${String(e.kills).padStart(2)}k`; }
+function bitmap(bmp, cx, cy, cell, col) {
+  const w = bmp[0].length * cell, h = bmp.length * cell, x0 = cx - w / 2, y0 = cy - h / 2;
+  bmp.forEach((row, r) => { ctx.fillStyle = col(r); [...row].forEach((ch, c) => { if (ch === '#') ctx.fillRect(x0 + c * cell, y0 + r * cell, cell + 0.3, cell + 0.3); }); });
+}
+
+function drawPlat(pl, time) {
+  const n = Math.max(3, Math.round(pl.w / 10.8));
+  let s, col;
+  if (pl.type === 'move') { s = '<' + '═'.repeat(n - 2) + '>'; col = C.cyan; }
+  else if (pl.type === 'dep') { s = '-·'.repeat(Math.ceil(n / 2)).slice(0, n); col = pl.broken ? '#5c637088' : '#8b949e'; }
+  else if (pl.type === 'tmp') { const k = Math.max(0, n - 5); s = '═'.repeat(Math.floor(k / 2)) + ' tmp ' + '═'.repeat(Math.ceil(k / 2)); col = C.yellow; }
+  else { s = '═'.repeat(n); col = C.green; }
+  text(s, pl.x, pl.y + 5, col, 18, 'center', pl.type === 'dep' ? 0 : 6, true);
+  if (pl.type === 'dep' && !pl.broken) text('deprecated', pl.x, pl.y + 17, '#5c6370', 9, 'center');
+  if (pl.spring) text(pl.spring.sq > 0.3 ? '~' : '^', pl.x + pl.spring.dx, pl.y - 8, C.green, 18, 'center', 8, true);
+  if (pl.pup) {
+    const yy = pl.y - 16 + (reduced ? 0 : Math.sin(time * 3) * 3);
+    text(PUPS[pl.pup].label, pl.x, yy, C.magenta, 12, 'center', 10, true);
+  }
+}
+function drawFigure(x, y, time) {
+  const sq = reduced ? 0 : p.sq;
+  ctx.save(); ctx.translate(x, y + FEET); ctx.scale(1 + 0.28 * sq, 1 - 0.28 * sq);
+  const x0 = -FIG_W / 2, y0 = -FIG_H;
+  ctx.fillStyle = state === 'dead' ? C.red : C.orange; ctx.shadowColor = ctx.fillStyle; ctx.shadowBlur = 10;
+  FIG.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') ctx.fillRect(x0 + c * PXS, y0 + r * PXS, PXS + 0.3, PXS + 0.3); }));
+  ctx.shadowBlur = 0;
+  // eyes look the way it's heading, and up while firing; x-ed out when dead
+  const er = p.fireT > 0 ? 0 : 1, ec = p.face > 0 ? 1 : -1;
+  ctx.fillStyle = '#1a0d08';
+  if (state === 'dead') for (const c of [3, 7]) { ctx.fillRect(x0 + (c - 0.5) * PXS, y0 + 0.5 * PXS, PXS * 2, PXS * 0.7); ctx.fillRect(x0 + (c - 0.5) * PXS, y0 + 1.7 * PXS, PXS * 2, PXS * 0.7); }
+  else for (const c of [3, 7]) ctx.fillRect(x0 + (c + ec * 0.5) * PXS, y0 + er * PXS, PXS, PXS * 1.6);
+  ctx.restore();
+}
+function drawWorld(time) {
+  // holes
+  for (const h of holes) {
+    if (h.y < camY - 40 || h.y > camY + VH + 40) continue;
+    const spin = reduced ? 0 : time * 3;
+    for (let i = 0; i < 10; i++) {
+      const a = spin + i * 0.628, rr = h.r * (0.55 + 0.45 * ((i % 3) / 2));
+      text('·', h.x + Math.cos(a) * rr, h.y + Math.sin(a) * rr * 0.7, '#ff5f5faa', 14, 'center');
+    }
+    text('@', h.x, h.y, C.red, 18, 'center', 14, true);
+    text('/dev/null', h.x, h.y + h.r + 10, '#ff5f5f99', 9, 'center');
+  }
+  for (const pl of plats) if (pl.y > camY - 30 && pl.y < camY + VH + 30) drawPlat(pl, time);
+  // monsters
+  for (const m of monsters) {
+    if (m.y < camY - 40 || m.y > camY + VH + 40) continue;
+    const M = MON[m.kind];
+    ctx.shadowColor = M.col(0); ctx.shadowBlur = 8;
+    bitmap(M.bmp, m.x, m.y, M.cell, m.flash > 0 ? () => '#ffffff' : M.col);
+    ctx.shadowBlur = 0;
+    if (M.hp > 1) text('▪'.repeat(m.hp), m.x, m.y + M.h / 2 + 8, '#ff5f5fcc', 8, 'center');
+  }
+  for (const s of shots) text(s.txt, s.x, s.y, C.yellow, 14, 'center', 6, true);
+  // exhaust while flying
+  if (flying() && state === 'play' && !reduced) for (let i = 0; i < 3; i++) text(pick(['*', '·', '#']), p.x + rnd(-6, 6), p.y + FEET + rnd(4, 22), pw.force > 0 ? C.orange : C.magenta, 13, 'center');
+  // the player, twice when crossing the wrap seam
+  if (state !== 'dead' || p.y - FEET < camY + VH + 40) {
+    for (const ox of [0, -WW, WW]) {
+      const x = p.x + ox;
+      if (x < -FIG_W || x > WW + FIG_W) continue;
+      drawFigure(x, p.y, time);
+      if (pw.sudo && state !== 'dead') { ctx.strokeStyle = '#5fd7d7aa'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, p.y, 20, time * 2, time * 2 + 6.28); ctx.stroke(); ctx.setLineDash([]); }
+    }
+  }
+  for (const q of parts) { ctx.globalAlpha = Math.max(0, q.life / 0.8); text(q.ch, q.x, q.y, q.col, 14, 'center'); }
+  for (const f of floats) { ctx.globalAlpha = Math.min(1, f.life); text(f.txt, f.x, f.y, f.col, 12, 'center', 6, true); }
+  ctx.globalAlpha = 1;
+}
+
+// block-letter logo, drawn from 5x5 bitmaps
+const GLYPHS = {
+  C: [' ####', '#    ', '#    ', '#    ', ' ####'], L: ['#    ', '#    ', '#    ', '#    ', '#####'],
+  A: [' ### ', '#   #', '#####', '#   #', '#   #'], U: ['#   #', '#   #', '#   #', '#   #', ' ### '],
+  D: ['#### ', '#   #', '#   #', '#   #', '#### '], E: ['#####', '#    ', '#### ', '#    ', '#####'],
+  H: ['#   #', '#   #', '#####', '#   #', '#   #'], O: [' ### ', '#   #', '#   #', '#   #', ' ### '],
+  P: ['#### ', '#   #', '#### ', '#    ', '#    '],
+};
+function drawLogo(y0) {
+  const word = 'CLAUDE HOP', cols = 56, cw = Math.min(9, viewW * 0.86 / cols), ch = cw * 1.15;
+  const x0 = (viewW - cols * cw) / 2, reveal = reduced ? 99 : menuT * 140;
+  let cx = 0;
+  for (const L of word) {
+    if (L === ' ') { cx += 3; continue; }
+    GLYPHS[L].forEach((row, ry) => [...row].forEach((c, rx) => {
+      if (c !== '#' || cx + rx > reveal) return;
+      const x = x0 + (cx + rx) * cw, y = y0 + ry * ch;
+      ctx.fillStyle = '#7a3b26'; ctx.fillRect(x + cw * 0.3, y + ch * 0.3, cw - 1, ch - 1);
+      ctx.fillStyle = C.orange; ctx.fillRect(x, y, cw - 1, ch - 1);
+    }));
+    cx += 6;
+  }
+  return y0 + 5 * ch;
+}
+
+function drawMenu() {
+  ctx.fillStyle = '#0d0f12d8'; ctx.fillRect(0, 0, viewW, VH);
+  const yEnd = drawLogo(70), cx = viewW / 2;
+  text('$ ./claude-hop --menu', cx, yEnd + 30, C.green, 14, 'center');
+  const rows = ['play', 'high scores', `sound: ${muted ? 'off' : 'on'}`, 'exit'];
+  const left = cx - 100, y0 = yEnd + 84;
+  rows.forEach((r, i) => {
+    const y = y0 + i * 38, sel = i === menuSel, col = sel ? C.orange : C.ink;
+    if (sel && hovered(left - 10, y, 210, 32)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 16, 210, 32); }
+    text((sel ? '> ' : '  ') + r, left, y, col, 18, 'left', sel ? 8 : 0, sel);
+    uiHits.push({x: left - 10, y, w: 210, h: 32, row: i, act: () => { menuSel = i; activate(i); }});
+  });
+  const desc = ['bounce up forever. never come down.', 'cat ~/.claude_hop_history', 'retro beeps, toggle any time with M', 'cd .. (back to the arcade game select)'][menuSel];
+  const yd = y0 + rows.length * 38 + 8;
+  text(desc, cx, yd, '#8b949e', 13, 'center');
+  text(`best: ${best} pts`, cx, yd + 28, C.yellow, 13, 'center');
+  text('←→ / A D or the mouse: steer · space / click: fire', cx, VH - 70, '#8b949e', 12, 'center');
+  text('stomp or shoot the bots · P pause · esc exit', cx, VH - 50, '#8b949e', 12, 'center');
+}
+function drawScores(y, w, cx) {
+  const x = cx - w / 2 + 20;
+  text('$ cat ~/.claude_hop_history', x, y, C.green, 14, 'left');
+  if (!top5.length) { text('(empty) no runs yet', x, y + 30, '#8b949e', 13, 'left'); return; }
+  top5.forEach((e, i) => text(scoreLine(e, i), x, y + 30 + i * 22, i === lastRank && state === 'dead' ? C.orange : C.ink, 12, 'left', 0, i === lastRank && state === 'dead'));
+}
+function drawGutters(time) {
+  if (colX <= 0) return;
+  ctx.fillStyle = '#090a0d'; ctx.fillRect(0, 0, colX, VH); ctx.fillRect(colX + WW, 0, colX + 1, VH);
+  ctx.fillStyle = '#ffffff12'; ctx.fillRect(colX - 1, 0, 1, VH); ctx.fillRect(colX + WW, 0, 1, VH);
+  if (colX < 150) return;
+  // a git log ticker that scrolls with the climb
+  const MSG = ['feat: bounce higher', 'fix: gravity off by one', 'chore: bump deps', 'refactor: platforms', 'test: stomp the bots', 'perf: faster jumps', 'docs: how to fly', 'fix: /dev/null leak'];
+  const step = 26, base = Math.floor(-camY * 0.5 / step);
+  ctx.save(); ctx.beginPath(); ctx.rect(colX + WW + 1, 48, colX, VH - 48); ctx.clip();
+  for (let i = -1; i < VH / step + 2; i++) {
+    const n = base - i, y = i * step + ((-camY * 0.5) % step);
+    const hash = (Math.imul(n, 2654435761) >>> 0).toString(16).padStart(8, '0').slice(0, 7);
+    text(hash, colX + WW + 16, y, '#e5c07b30', 11, 'left');
+    text(MSG[Math.abs(n) % MSG.length], colX + WW + 76, y, '#ffffff24', 11, 'left');
+  }
+  ctx.restore();
+}
+function drawHud(time) {
+  const wide = colX >= 150, hx = wide ? 14 : colX + 10, cx = colX + WW / 2;
+  let y = wide ? 28 : 22;
+  const line = (s, col) => { text(s, hx, y, col, 12, 'left'); y += 18; };
+  line(ctrl === 'pointer' ? (ptrTouch ? '[touch] following' : '[mouse] following') : ptrTouch ? '[touch] drag to steer' : '[keys]  ←→ / A D', '#8b949e');
+  if (pw.sudo) line('[sudo] shield armed', C.cyan);
+  if (pw.force > 0) line(`[--force] ${bar(pw.force / FORCE_T)}`, C.magenta);
+  if (pw.async > 0) line(`[async]   ${bar(pw.async / ASYNC_T)}`, C.magenta);
+  if (pw.nice > 0) line(`[nice]    ${bar(pw.nice / NICE_T)}`, C.magenta);
+  if (lvlMsgT > 0 && (reduced || lvlMsgT < 2 || Math.floor(lvlMsgT * 6) % 2)) text(`[warn] difficulty → lvl ${lvlShown}`, cx, wide ? 30 : y + 8, C.yellow, 13, 'center', 6);
+}
+function drawOverlays(time) {
+  uiHits = [];
+  const cx = viewW / 2;
+  if (state === 'play' || state === 'paused' || state === 'ready') drawHud(time);
+  if (state === 'play') button('[P] pause', colX >= 150 ? viewW - 10 : colX + WW - 6, 24, pause, 'right', 12, '#8b949e');
+  if (state === 'ready') {
+    text(`$ sleep ${Math.max(0, readyT).toFixed(1)} && ./claude-hop --up`, cx, 210, C.green, 14, 'center');
+    text(String(Math.ceil(readyT)), cx, 280, C.orange, 64 + (reduced ? 0 : (readyT % 1) * 18), 'center', 20, true);
+    text('press a key or click to skip', cx, 340, '#8b949e', 13, 'center');
+  }
+  if (state === 'menu') drawMenu();
+  else if (state === 'scores') {
+    ctx.fillStyle = '#0d0f12e6'; ctx.fillRect(0, 0, viewW, VH);
+    const w = Math.min(viewW - 16, 480);
+    box(cx - w / 2, 180, w, 250);
+    drawScores(212, w, cx);
+    button('[esc] back', cx, 400, () => { state = 'menu'; sfx.menu(); }, 'center', 14, '#8b949e');
+  } else if (state === 'paused') {
+    const w = Math.min(viewW - 16, 380);
+    box(cx - w / 2, 230, w, 150);
+    text('^Z', cx - w / 2 + 20, 262, C.ink, 15, 'left');
+    text('[1]+  Stopped    ./claude-hop', cx - w / 2 + 20, 290, C.yellow, 14, 'left');
+    buttonPair(['[P] resume', resume, C.orange], ['[Q] quit', toMenu, '#8b949e'], cx, 344, 14);
+  } else if (state === 'dead') {
+    const w = Math.min(viewW - 16, 480);
+    box(cx - w / 2, 130, w, 360);
+    text('segfault (core dumped)', cx, 166, C.red, 22, 'center', 10, true);
+    text(deadWhy, cx, 196, '#8b949e', 13, 'center');
+    text(`exited: ${score()} pts · ${height()}m · ${kills} kills · lvl ${curLvl()}`, cx, 222, C.ink, 13, 'center');
+    drawScores(268, w, cx);
+    if (deadT > 0.4) buttonPair(['[space] restart', begin, C.orange], ['[esc] menu', toMenu, '#8b949e'], cx, 460, 14);
+  }
+}
+
+function draw(time) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, cv.width, cv.height); // letterbox
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, dpr * offY);
+  ctx.textBaseline = 'middle';
+  drawGutters(time);
+  ctx.fillStyle = C.bg; ctx.fillRect(colX, 0, WW, VH);
+  ctx.fillStyle = C.grid;
+  const off = ((-camY * 0.5) % 24 + 24) % 24;
+  for (let gx = colX + 12; gx < colX + WW; gx += 24) for (let gy = off - 12; gy < VH; gy += 24) ctx.fillRect(gx, gy, 1.5, 1.5);
+  // the /dev/null band at the bottom of the view
+  ctx.save(); ctx.beginPath(); ctx.rect(colX, 0, WW, VH); ctx.clip();
+  ctx.font = `14px ${FONT}`; ctx.textAlign = 'left';
+  const wave = reduced ? 0 : Math.floor(time * 4) % 2;
+  ctx.fillStyle = '#ff5f5f40'; ctx.fillText((wave ? '~^' : '^~').repeat(26), colX, VH - 18);
+  ctx.fillStyle = '#ff5f5f24'; ctx.fillText('~^'.repeat(26), colX - 4, VH - 6);
+  text('/dev/null', colX + WW - 10, VH - 30, '#ff5f5f66', 10, 'right');
+  ctx.restore();
+  const sh = reduced ? 0 : shake;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(colX, 0, WW, VH); ctx.clip();
+  ctx.translate(colX + rnd(-sh, sh), -camY + rnd(-sh, sh));
+  drawWorld(time);
+  ctx.restore();
+  drawOverlays(time);
+}
+
+// ---------- loop ----------
+function setHud(k, v) { if (hudCache[k] !== v) { hudCache[k] = v; hud[k].textContent = v; } }
+let last = performance.now(), acc = 0;
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const time = now / 1000;
+  menuT += dt;
+  if (state === 'play' || state === 'ready' || state === 'menu' || state === 'scores') {
+    if (state === 'play') pw.nice = Math.max(0, pw.nice - dt);
+    acc += dt * (state === 'play' && pw.nice > 0 ? 0.5 : 1);
+    const was = state;
+    while (acc >= 1 / 120) { step(1 / 120); acc -= 1 / 120; if (state !== was) { acc = 0; break; } }
+    if (state === 'ready') {
+      const before = Math.ceil(readyT); readyT -= dt;
+      if (readyT <= 0) { readyT = 0; state = 'play'; tone(880, 0.12, 'square', 0.05); }
+      else if (Math.ceil(readyT) !== before) tone(440, 0.08, 'square', 0.04);
+    }
+    if (state === 'play') {
+      minY = Math.min(minY, p.y);
+      camY = Math.min(camY, p.y - VH * 0.42); // the camera only goes up
+      generate();
+      const lvl = curLvl();
+      if (lvl > lvlShown) { lvlShown = lvl; lvlMsgT = 2.5; sfx.lvl(); }
+    }
+  } else if (state === 'dead') {
+    deadT += dt;
+    if (p.y - FEET < camY + VH + 60) { p.vy += G * dt; p.y += p.vy * dt; } // the body falls out of view
+  }
+  lvlMsgT = Math.max(0, lvlMsgT - dt);
+  shake = shake > 0.3 ? shake * Math.pow(0.002, dt) : 0;
+  for (const q of parts) { q.vy += 900 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
+  if (parts.length) parts = parts.filter(q => q.life > 0);
+  for (const f of floats) { f.y -= 40 * dt; f.life -= dt; }
+  if (floats.length) floats = floats.filter(f => f.life > 0);
+
+  setHud('score', score()); setHud('height', height()); setHud('lvl', curLvl()); setHud('kills', kills); setHud('best', best);
+  draw(time);
+}
+function frame(now) {
+  requestAnimationFrame(frame); // scheduled first, so one exception can't stop the loop
+  try { tick(now); } catch (err) { console.error(err); }
+}
+
+reset();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
