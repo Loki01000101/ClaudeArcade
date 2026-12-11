@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Lanes</title>
+<meta name="claude:search" content="An endless lane-crossing game drawn inside a terminal window. Hop a small orange Claude figure forward one cell at a time across bus lanes of packets and 404 trucks, deploy tracks with warning lights and fast trains, and /dev/null streams you cross by riding floating PR blocks. Server racks block safe lanes, { } coins and sudo and nice power-ups help, and a watchdog gets you if you idle or fall behind. Arrow keys, WASD, space, click or swipes; local top-5 scores.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful hacker toy, terse terminal copy
+   IDEA: a game running inside a terminal emulator window
+   PICTURE: a portrait column of lanes: bus traffic, deploy trains, a /dev/null stream with PR blocks to ride
+   COLOUR and TYPE: near-black console, Claude orange, red danger, cyan rideables, yellow coins; JetBrains Mono
+   LAYOUT: one centered window, title bar, game, prompt line */
+:root{color-scheme:light dark;--bg:light-dark(#cfd4da,#050607);--ink:light-dark(#1b1e22,#c9d1d9)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;overflow-x:clip;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+.term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
+.bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
+.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+/* the red light closes the game and returns to the arcade's game select */
+.bar .close{width:12px;height:12px;border-radius:50%;display:grid;place-items:center;flex:none;background:#ff5f57;color:#0000;font:700 10px/1 sans-serif;text-decoration:none}
+.bar .close:hover,.bar .close:focus-visible{color:#5a0f0a;outline:none;box-shadow:0 0 0 2px #ff5f5755}
+.bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* the world is a portrait column, like Claude Hop */
+.screen{position:relative;height:clamp(420px,calc(100vh - 150px),780px);cursor:default;touch-action:none;user-select:none;-webkit-user-select:none}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
+.prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
+.cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.cur{animation:none}}
+@media(max-width:600px){.prompt{font-size:13px}.bar span{margin-right:0}}
+</style>
+</head>
+<body>
+<div class="term">
+  <div class="bar"><a class="close" href="../index.html#games" title="close: back to the game select" aria-label="Close Claude Lanes and go back to the arcade game select">×</a><i></i><i></i><span>claude@lanes: ~/games — zsh</span></div>
+  <div class="screen" id="screen"><canvas id="c" role="img" aria-label="Claude Lanes: a small orange figure hopping forward across lanes of traffic, deploy tracks and a stream of floating blocks. Hop with the arrow keys, WASD, space, a click or swipes."></canvas></div>
+  <div class="prompt"><span class="u">claude@lanes</span>:<span class="p">~</span>$ score <b id="score">0</b> · coins <b id="coins">0</b> · lvl <b id="lvl">1</b> · best <b id="best">0</b><span class="cur"></span></div>
+</div>
+<script>
+{
+'use strict';
+// ---------- constants & state ----------
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d'), screen = $('screen');
+const hud = {score: $('score'), coins: $('coins'), lvl: $('lvl'), best: $('best')}, hudCache = {};
+const CELL = 40, COLS = 11, WW = COLS * CELL, VH = 640;  // a portrait column of COLS cells; VH of it is visible
+const HOP_T = 0.12, MARGIN = 160, TRAIN_V = 900, IDLE_MAX = 8, LVL_ROWS = 50, READY = 3;
+const C = {bg:'#0d0f12', grid:'#ffffff0b', ink:'#c9d1d9', dim:'#5c6370', orange:'#d97757', cyan:'#5fd7d7', green:'#87d75f', red:'#ff5f5f', wall:'#4b525c', yellow:'#e5c07b', magenta:'#c678dd'};
+const FONT = '"JetBrains Mono",ui-monospace,Consolas,monospace';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const PUPS = {sudo: {label: '[sudo]', msg: 'sudo: survive one hit'}, nice: {label: '[nice]', msg: 'nice: traffic at half speed 5s'}};
+// vehicles on the bus lanes: width in cells, label, colour
+const CARS = {
+  pkt: {w: 1.5, label: 'pkt', col: C.red, why: 'hit by a packet'},
+  car: {w: 1.1, label: '==', col: C.ink, why: 'hit by a request'},
+  truck: {w: 3, label: '404', col: C.yellow, why: 'run over by a 404 truck'},
+};
+// the player: the same small blocky Claude figure as Claude Hop
+const FIG = ['.#########.', '.#########.', '.#########.', '###########', '.#########.', '.#########.', '.#.#...#.#.', '.#.#...#.#.'];
+const PXS = 2.6, FIG_W = FIG[0].length * PXS, FIG_H = FIG.length * PXS;
+
+let scale = 1, dpr = 1, viewW = WW, offY = 0, colX = 0;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = screen.clientWidth, h = screen.clientHeight;
+  if (!w || !h) return;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  scale = Math.min(h / VH, w / WW); viewW = w / scale;
+  offY = (h - VH * scale) / 2; colX = (viewW - WW) / 2;
+}
+const ro = new ResizeObserver(resize); ro.observe(screen); resize();
+
+let state = 'menu', menuSel = 0, menuT = 0, uiHits = [], mouse = null;
+let p, lanes, topRow, runType, runLeft, camY, maxRow, coins, gameT, idleT, pw, deadT = 0, deadWhy = '', deadKind = '';
+let lvlShown = 1, lvlMsgT = 0, readyT = 0, shake = 0, lastRank = -1, parts = [], floats = [], prNo = 100;
+
+// ---------- storage ----------
+function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let best = +load('claude-lanes-best', 0) || 0, muted = !!load('claude-lanes-mute', false), top5 = load('claude-lanes-top', []);
+if (!Array.isArray(top5)) top5 = [];
+top5 = top5.filter(e => e && typeof e === 'object' && [e.score, e.coins, e.lvl].every(Number.isFinite) && typeof e.date === 'string').slice(0, 5);
+
+// ---------- audio ----------
+let actx = null;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (muted || !actx) return;
+  const t = actx.currentTime + (delay || 0), o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol || 0.04, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  hop: () => tone(520, 0.05, 'square', 0.025, 780),
+  bump: () => tone(130, 0.07, 'square', 0.03, 90),
+  coin: () => { tone(880, 0.05, 'square', 0.03); tone(1320, 0.08, 'square', 0.03, 0, 0.05); },
+  bell: () => { tone(1250, 0.08, 'triangle', 0.03); tone(1250, 0.08, 'triangle', 0.03, 0, 0.16); },
+  train: () => tone(70, 0.6, 'sawtooth', 0.03, 50),
+  splash: () => tone(500, 0.4, 'sawtooth', 0.04, 60),
+  hit: () => tone(440, 0.5, 'sawtooth', 0.06, 55),
+  shield: () => tone(300, 0.3, 'triangle', 0.06, 900),
+  pup: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.08, 'square', 0.035, 0, i * 0.06)),
+  lvl: () => [392, 523, 659, 784].forEach((f, i) => tone(f, 0.1, 'triangle', 0.05, 0, i * 0.08)),
+  watchdog: () => { tone(900, 0.15, 'square', 0.04, 300); tone(200, 0.4, 'sawtooth', 0.05, 60, 0.15); },
+  menu: () => tone(660, 0.03, 'square', 0.03),
+};
+function toggleMute() { muted = !muted; save('claude-lanes-mute', muted); if (!muted) { audio(); sfx.menu(); } }
+
+// ---------- helpers ----------
+const rnd = (a, b) => a + Math.random() * (b - a);
+const ri = n => Math.floor(Math.random() * n);
+const lerp = (a, b, t) => a + (b - a) * Math.max(0, Math.min(1, t));
+const pick = a => a[ri(a.length)];
+const diff = r => 1 - Math.exp(-Math.max(0, r) / 250);       // 0 at the start, ~0.18 at row 50, ~0.63 at row 250
+const colAt = c => c * CELL + CELL / 2, rowY = r => -r * CELL; // world x of a column, world y of a row's centre
+const curLvl = () => 1 + Math.floor(maxRow / LVL_ROWS);
+const slow = () => pw.nice > 0 ? 0.5 : 1;
+function burst(x, y, n, col, ch, pow) {
+  for (let i = 0; i < n; i++) { const a = rnd(0, 6.28), s = rnd(60, pow || 260); parts.push({x, y, vx: Math.cos(a) * s, vy: Math.sin(a) * s - 80, life: rnd(0.4, 0.8), col, ch: ch || (Math.random() < 0.5 ? '*' : '·')}); }
+}
+function float(x, y, txt, col) { floats.push({x, y, txt, col, life: 1.2}); }
+function today() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; }
+
+// ---------- world ----------
+// moving things live on a loop L = WW + 2 * MARGIN wide, starting MARGIN off the left edge
+function fillLoop(spacing, make) {
+  const L = WW + 2 * MARGIN, objs = [];
+  for (let x = -MARGIN + rnd(0, CELL * 2); ;) {
+    const o = make(); if (x + o.w > -MARGIN + L) break;
+    o.x = x + o.w / 2; objs.push(o); x += o.w + spacing();
+  }
+  return objs;
+}
+function makeLane(type, r) {
+  const d = diff(r), lane = {type, r};
+  if (type === 'safe') {
+    lane.racks = new Set(); lane.coins = new Set(); lane.pup = null;
+    const below = lanes.get(r - 1), freeBelow = below && below.type === 'safe' ? [...Array(COLS).keys()].filter(c => !below.racks.has(c)) : null;
+    const n = r < 2 ? 0 : ri(Math.round(lerp(2, 5, d)) + 1);
+    for (let i = 0; i < n; i++) {
+      const c = ri(COLS);
+      // keep at least three columns open straight through from a safe lane below, so it's never walled off
+      if (freeBelow && freeBelow.filter(f => f !== c && !lane.racks.has(f)).length < 3) continue;
+      lane.racks.add(c);
+    }
+    for (let c = 0; c < COLS; c++) if (!lane.racks.has(c) && r > 2 && Math.random() < 0.06) lane.coins.add(c);
+    if (r > 20 && Math.random() < 0.025) { const free = [...Array(COLS).keys()].filter(c => !lane.racks.has(c) && !lane.coins.has(c)); if (free.length) lane.pup = {c: pick(free), kind: pick(Object.keys(PUPS))}; }
+  } else if (type === 'road') {
+    lane.dir = Math.random() < 0.5 ? -1 : 1;
+    lane.speed = rnd(lerp(55, 110, d), lerp(100, 210, d));
+    const truckP = lerp(0.1, 0.35, d);
+    lane.objs = fillLoop(() => rnd(lerp(3.4, 2.3, d), lerp(6, 3.8, d)) * CELL, () => {
+      const kind = Math.random() < truckP ? 'truck' : Math.random() < 0.5 ? 'pkt' : 'car';
+      return {kind, w: CARS[kind].w * CELL};
+    });
+  } else if (type === 'stream') {
+    lane.dir = r % 2 ? 1 : -1;
+    lane.speed = rnd(lerp(35, 60, d), lerp(70, 120, d));
+    lane.objs = fillLoop(() => rnd(1.3, lerp(2.4, 3.4, d)) * CELL, () => ({w: Math.max(2, Math.round(rnd(lerp(3, 2, d), lerp(5, 3.2, d)))) * CELL, no: prNo++}));
+  } else {
+    lane.dir = Math.random() < 0.5 ? -1 : 1;
+    lane.t = rnd(1.5, 5); lane.train = null; lane.rang = false;
+  }
+  return lane;
+}
+// lanes come in runs: a run of traffic, streams or tracks, then a safe strip
+function nextRun() {
+  const d = diff(topRow);
+  if (topRow < 4) { runType = 'safe'; runLeft = 1; return; }
+  if (runType !== 'safe') { runType = 'safe'; runLeft = 1 + (Math.random() < lerp(0.6, 0.2, d) ? 1 : 0); return; }
+  const w = {road: 1, stream: lerp(0.25, 0.6, d), rails: lerp(0.12, 0.4, d)}, sum = w.road + w.stream + w.rails;
+  let x = Math.random() * sum;
+  runType = (x -= w.road) < 0 ? 'road' : (x -= w.stream) < 0 ? 'stream' : 'rails';
+  runLeft = 1 + ri(Math.round(runType === 'road' ? lerp(2, 5, d) : runType === 'stream' ? lerp(2, 4, d) : 2));
+}
+function generate() {
+  const need = Math.ceil(-camY / CELL) + 4;
+  while (topRow < need) {
+    topRow++;
+    if (runLeft <= 0) nextRun();
+    lanes.set(topRow, makeLane(runType, topRow)); runLeft--;
+  }
+  const low = Math.floor((-camY - VH) / CELL) - 3;
+  for (const r of lanes.keys()) if (r < low) lanes.delete(r);
+}
+function reset() {
+  lanes = new Map(); topRow = -9; runType = 'safe'; runLeft = 0; prNo = 100 + ri(800);
+  for (let r = -8; r <= 0; r++) lanes.set(r, makeLane('safe', r));
+  topRow = 0;
+  p = {c: 5, r: 0, x: colAt(5), y: 0, hop: null, buf: null, face: {x: 0, y: -1}, sq: 0, ride: null, immune: 0};
+  camY = -VH * 0.72; maxRow = 0; coins = 0; gameT = 0; idleT = 0; pw = {sudo: false, nice: 0};
+  deadT = 0; deadWhy = ''; deadKind = ''; lvlShown = 1; lvlMsgT = 0; shake = 0; parts = []; floats = [];
+  generate();
+}
+
+// ---------- game flow ----------
+const ARCADE = '../index.html#games';
+const MENU_ROWS = 4;
+function begin() { reset(); state = 'ready'; readyT = READY; }
+function toMenu() { reset(); state = 'menu'; menuT = 0; }
+function pause() { if (state === 'play' || state === 'ready') state = 'paused'; }
+function resume() { if (state === 'paused') state = readyT > 0 ? 'ready' : 'play'; }
+function exitToArcade() { location.href = ARCADE; }
+function activate(i) {
+  sfx.menu();
+  if (i === 0) begin();
+  else if (i === 1) state = 'scores';
+  else if (i === 2) toggleMute();
+  else exitToArcade();
+}
+// one hop: blocked by racks and the column edges; a hop asked for mid-hop is buffered
+function hop(dx, dy) {
+  if (state === 'ready') { readyT = 0; state = 'play'; }
+  if (state !== 'play') return;
+  if (p.hop) { p.buf = [dx, dy]; return; }
+  const c = p.ride ? Math.round((p.x - CELL / 2) / CELL) : p.c, nc = c + dx, nr = p.r + dy;
+  p.face = {x: dx, y: dy};
+  const lane = lanes.get(nr);
+  if (nc < 0 || nc >= COLS || !lane || (lane.type === 'safe' && lane.racks.has(nc))) { sfx.bump(); p.sq = 0.5; return; }
+  p.hop = {fx: p.x, fy: p.y, tx: colAt(nc), ty: rowY(nr), t: 0, nc, nr};
+  p.ride = null; idleT = 0; sfx.hop();
+}
+function landed() {
+  const lane = lanes.get(p.r);
+  if (!lane) return;
+  if (lane.type === 'stream') {
+    // a landing that clips the end of a PR block counts, and pulls you fully onto it
+    const log = lane.objs.find(o => Math.abs(o.x - p.x) < o.w / 2 + 6);
+    if (log) { p.ride = log; p.x = Math.max(log.x - log.w / 2 + 14, Math.min(log.x + log.w / 2 - 14, p.x)); burst(p.x, p.y + 10, 4, C.cyan, '~', 90); }
+    else die('fell into /dev/null', 'drown');
+  } else if (lane.type === 'safe') {
+    if (lane.coins.has(p.c)) { lane.coins.delete(p.c); coins++; sfx.coin(); float(p.x, p.y - 26, '+1 { }', C.yellow); burst(p.x, p.y, 6, C.yellow, '·', 140); }
+    if (lane.pup && lane.pup.c === p.c) {
+      const k = lane.pup.kind; lane.pup = null; sfx.pup();
+      if (k === 'sudo') pw.sudo = true; else pw.nice = 5;
+      float(p.x, p.y - 26, PUPS[k].msg, C.magenta); burst(p.x, p.y, 12, C.magenta);
+    }
+  }
+}
+function hitBy(why) {
+  if (gameT < p.immune) return false;
+  if (pw.sudo) { pw.sudo = false; p.immune = gameT + 1.2; sfx.shield(); float(p.x, p.y - 26, 'sudo: saved', C.cyan); return false; }
+  die(why, 'hit'); return true;
+}
+
+function updateLanes(dt) {
+  const k = slow();
+  for (const lane of lanes.values()) {
+    if (lane.objs) {
+      const L = WW + 2 * MARGIN, v = lane.dir * lane.speed * dt * k;
+      for (const o of lane.objs) {
+        o.x += v;
+        if (lane.dir > 0 && o.x - o.w / 2 > WW + MARGIN) o.x -= L;
+        else if (lane.dir < 0 && o.x + o.w / 2 < -MARGIN) o.x += L;
+      }
+    } else if (lane.type === 'rails') {
+      if (lane.train) {
+        const t = lane.train; t.x += lane.dir * TRAIN_V * dt;
+        if ((lane.dir > 0 && t.x - t.w / 2 > WW + 60) || (lane.dir < 0 && t.x + t.w / 2 < -60)) { lane.train = null; lane.rang = false; lane.t = rnd(lerp(5, 3, diff(lane.r)), lerp(9, 5.5, diff(lane.r))); }
+      } else {
+        lane.t -= dt * k;
+        const seen = -lane.r * CELL - camY > -CELL && -lane.r * CELL - camY < VH + CELL;
+        if (lane.t < 1.1 && !lane.rang) { lane.rang = true; if (seen && state === 'play') sfx.bell(); }
+        if (lane.t <= 0) {
+          const w = 9 * CELL; lane.train = {w, x: lane.dir > 0 ? -w / 2 - 40 : WW + w / 2 + 40};
+          if (seen && state === 'play') sfx.train();
+        }
+      }
+    }
+  }
+}
+function step(dt) {
+  gameT += dt;
+  updateLanes(dt);
+  const live = state === 'play';
+  p.sq = Math.max(0, p.sq - dt * 6);
+  if (!live) return;
+  pw.nice = Math.max(0, pw.nice - dt);
+  if (p.hop) {
+    const h = p.hop; h.t += dt / HOP_T;
+    const f = Math.min(1, h.t);
+    p.x = h.fx + (h.tx - h.fx) * f; p.y = h.fy + (h.ty - h.fy) * f;
+    if (h.t >= 1) {
+      p.c = h.nc; p.r = h.nr; p.x = h.tx; p.y = h.ty; p.hop = null; p.sq = 1;
+      if (p.r > maxRow) maxRow = p.r;
+      landed();
+      if (state !== 'play') return;
+      if (p.buf) { const b = p.buf; p.buf = null; hop(b[0], b[1]); }
+    }
+  } else if (p.ride) {
+    p.x += lanes.get(p.r).dir * lanes.get(p.r).speed * dt * slow();
+    if (p.x < 4 || p.x > WW - 4) { die('carried off into /dev/null', 'drown'); return; }
+  }
+  // collisions: in the row you're leaving until halfway through a hop, then the row you're landing in
+  const row = p.hop && p.hop.t >= 0.5 ? p.hop.nr : p.r, lane = lanes.get(row);
+  if (lane && lane.type === 'road') {
+    for (const o of lane.objs) if (Math.abs(o.x - p.x) < o.w / 2 + FIG_W / 2 - 4) { if (hitBy(CARS[o.kind].why)) return; break; }
+  } else if (lane && lane.type === 'rails' && lane.train && Math.abs(lane.train.x - p.x) < lane.train.w / 2 + FIG_W / 2 - 4) {
+    if (hitBy('run over by the deploy train')) return;
+  }
+  // the watchdog: idling too long, or falling off the bottom of the view
+  idleT += dt;
+  if (idleT > IDLE_MAX) { die('killed by watchdog (idle too long)', 'watchdog'); return; }
+  if (p.y - camY > VH - 6) die('killed by watchdog (fell behind)', 'watchdog');
+}
+
+function die(why, kind) {
+  if (state !== 'play') return;
+  state = 'dead'; deadT = 0; deadWhy = why; deadKind = kind; lastRank = -1; p.hop = null; p.ride = null;
+  if (kind === 'drown') { sfx.splash(); burst(p.x, p.y, 14, C.red, '~', 200); }
+  else if (kind === 'watchdog') sfx.watchdog();
+  else { sfx.hit(); shake = 10; burst(p.x, p.y, 16, C.red, '#', 320); }
+  const e = {score: maxRow, coins, lvl: curLvl(), date: today()};
+  top5.push(e); top5.sort((a, b) => b.score - a.score || b.coins - a.coins); top5 = top5.slice(0, 5);
+  lastRank = top5.indexOf(e); save('claude-lanes-top', top5);
+  if (maxRow > best) { best = maxRow; save('claude-lanes-best', best); }
+}
+
+// ---------- input ----------
+const KEYHOP = {ArrowUp: [0, 1], KeyW: [0, 1], Space: [0, 1], Enter: [0, 1], ArrowDown: [0, -1], KeyS: [0, -1], ArrowLeft: [-1, 0], KeyA: [-1, 0], ArrowRight: [1, 0], KeyD: [1, 0]};
+addEventListener('keydown', e => {
+  audio();
+  const k = e.code;
+  if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault();
+  if (k === 'KeyM') { if (!e.repeat) toggleMute(); return; } // mute works on every screen
+  if (state === 'menu') {
+    if (e.repeat) return;
+    if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + MENU_ROWS - 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'ArrowDown' || k === 'KeyS') { menuSel = (menuSel + 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'Escape') exitToArcade();
+    else if (k === 'Space' || k === 'Enter') activate(menuSel);
+    return;
+  }
+  if (state === 'scores') { if (['Escape', 'Space', 'Enter', 'Backspace', 'KeyQ'].includes(k)) { state = 'menu'; sfx.menu(); } return; }
+  if (state === 'paused') { if (k === 'KeyP' || k === 'Escape' || ((k === 'Space' || k === 'Enter') && !e.repeat)) resume(); else if (k === 'KeyQ') toMenu(); return; }
+  if (state === 'dead') { if (k === 'Escape' || k === 'KeyQ') toMenu(); else if ((k === 'Space' || k === 'Enter') && !e.repeat && deadT > 0.5) begin(); return; }
+  if (k === 'Escape' && state === 'ready') { toMenu(); return; }
+  if (k === 'KeyP' || k === 'Escape') { pause(); return; }
+  if (k === 'KeyQ' && state === 'ready') { toMenu(); return; }
+  if (KEYHOP[k] && !e.repeat) hop(...KEYHOP[k]);
+});
+
+function toWorld(e) { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left) / scale, y: (e.clientY - r.top - offY) / scale}; }
+function hitAt(x, y) { for (const h of uiHits) if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; return null; }
+let swipe = null;
+screen.addEventListener('pointerdown', e => {
+  if (e.pointerType === 'mouse' && e.button !== 0) return;
+  e.preventDefault(); audio();
+  const w = toWorld(e); mouse = w;
+  const h = hitAt(w.x, w.y);
+  if (h) { h.act(); return; }
+  if (state === 'scores') { state = 'menu'; sfx.menu(); return; }
+  if (state === 'paused') { resume(); return; }
+  if (state === 'dead') { if (deadT > 0.5) begin(); return; }
+  if (state === 'ready' || state === 'play') { swipe = {id: e.pointerId, x: e.clientX, y: e.clientY, done: false}; try { screen.setPointerCapture(e.pointerId); } catch (err) {} }
+});
+// a swipe hops that way as soon as it has travelled 24 px; a tap or click hops forward
+screen.addEventListener('pointermove', e => {
+  const w = toWorld(e); mouse = w;
+  const h = hitAt(w.x, w.y);
+  if (h && h.row !== undefined && h.row !== menuSel && state === 'menu') { menuSel = h.row; sfx.menu(); }
+  screen.style.cursor = h ? 'pointer' : 'default';
+  if (!swipe || swipe.id !== e.pointerId || swipe.done) return;
+  const dx = e.clientX - swipe.x, dy = e.clientY - swipe.y;
+  if (Math.hypot(dx, dy) < 24) return;
+  swipe.done = true;
+  if (Math.abs(dx) > Math.abs(dy)) hop(dx > 0 ? 1 : -1, 0); else hop(0, dy > 0 ? -1 : 1);
+});
+function endSwipe(e, tap) {
+  audio();
+  if (!swipe || swipe.id !== e.pointerId) return;
+  const s = swipe; swipe = null;
+  if (tap && !s.done) hop(0, 1);
+}
+addEventListener('pointerup', e => endSwipe(e, true));
+addEventListener('pointercancel', e => endSwipe(e, false));
+screen.addEventListener('pointerleave', e => { if (e.pointerType === 'mouse') mouse = null; });
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+// ---------- drawing ----------
+function text(s, x, y, col, size, align, glow, bold) {
+  ctx.font = `${bold ? '700 ' : ''}${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = align || 'left';
+  if (glow) { ctx.shadowColor = col; ctx.shadowBlur = glow; }
+  ctx.fillText(s, x, y);
+  if (glow) ctx.shadowBlur = 0;
+}
+function box(x, y, w, h) { ctx.fillStyle = '#0d0f12ee'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = '#ffffff22'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); }
+function hovered(x, y, w, h) { return mouse && mouse.x >= x && mouse.x <= x + w && Math.abs(mouse.y - y) <= h / 2; }
+function button(label, x, y, act, align, size, col) {
+  size = size || 14; ctx.font = `700 ${size}px ${FONT}`;
+  const w = ctx.measureText(label).width + 22, h = size + 16;
+  const x0 = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  const hov = hovered(x0, y, w, h);
+  if (hov) { ctx.fillStyle = '#d9775726'; ctx.fillRect(x0, y - h / 2, w, h); ctx.strokeStyle = C.orange; ctx.lineWidth = 1; ctx.strokeRect(x0 + 0.5, y - h / 2 + 0.5, w - 1, h - 1); }
+  text(label, x0 + w / 2, y, hov ? '#ffffff' : (col || C.ink), size, 'center', hov ? 8 : 0, true);
+  uiHits.push({x: x0, y, w, h, act});
+}
+function buttonPair(a, b, x, y, size) { button(a[0], x - 8, y, a[1], 'right', size, a[2]); button(b[0], x + 8, y, b[1], 'left', size, b[2]); }
+function bar(f) { const n = Math.round(Math.max(0, Math.min(1, f)) * 10); return '█'.repeat(n) + '░'.repeat(10 - n); }
+function scoreLine(e, i) { return `${String(i + 1).padStart(2)}  ${e.date}  ${String(e.score).padStart(5)} rows  ${String(e.coins).padStart(3)} { }  lvl ${e.lvl}`; }
+function slab(x, y, w, h, fill, stroke) { ctx.fillStyle = fill; ctx.fillRect(x, y, w, h); ctx.strokeStyle = stroke; ctx.lineWidth = 1.5; ctx.strokeRect(x + 0.75, y + 0.75, w - 1.5, h - 1.5); }
+
+function drawLane(lane, sy, time) {
+  const top = sy - CELL / 2;
+  if (lane.type === 'safe') {
+    ctx.fillStyle = '#0d1510'; ctx.fillRect(0, top, WW, CELL);
+    ctx.fillStyle = '#87d75f1c';
+    for (let c = 0; c < COLS; c++) ctx.fillRect(colAt(c) - 1, sy - 1, 2, 2);
+    for (const c of lane.racks) {
+      const x = colAt(c);
+      slab(x - 16, sy - 17, 32, 34, '#1b1f25', '#4b525c');
+      for (let k = 0; k < 4; k++) { ctx.fillStyle = '#4b525c'; ctx.fillRect(x - 12, sy - 13 + k * 8, 24, 4); ctx.fillStyle = (k + c + Math.floor(time * 2)) % 3 ? '#87d75f' : '#ff5f5f'; if (reduced) ctx.fillStyle = '#87d75f'; ctx.fillRect(x + 8, sy - 12 + k * 8, 2, 2); }
+    }
+    for (const c of lane.coins) text('{ }', colAt(c), sy, C.yellow, 14, 'center', 8, true);
+    if (lane.pup) text(PUPS[lane.pup.kind].label, colAt(lane.pup.c), sy + (reduced ? 0 : Math.sin(time * 3) * 2), C.magenta, 11, 'center', 10, true);
+  } else if (lane.type === 'road') {
+    ctx.fillStyle = '#17191e'; ctx.fillRect(0, top, WW, CELL);
+    const above = lanes.get(lane.r + 1), below = lanes.get(lane.r - 1);
+    ctx.fillStyle = '#ffffff2a';
+    if (above && above.type === 'road') for (let x = 6; x < WW; x += 28) ctx.fillRect(x, top - 1, 14, 2); // lane markings between bus lanes
+    else ctx.fillRect(0, top, WW, 2);                                                                   // kerbs at the edges of a run
+    if (!below || below.type !== 'road') ctx.fillRect(0, top + CELL - 2, WW, 2);
+    text(lane.dir > 0 ? 'bus →' : '← bus', lane.dir > 0 ? 4 : WW - 4, top + 7, '#ffffff1c', 9, lane.dir > 0 ? 'left' : 'right');
+    for (const o of lane.objs) {
+      if (o.x + o.w / 2 < -10 || o.x - o.w / 2 > WW + 10) continue;
+      const K = CARS[o.kind], x0 = o.x - o.w / 2 + 2, w = o.w - 4;
+      slab(x0, sy - 13, w, 26, K.col + '26', K.col);
+      text(K.label, o.x, sy + 1, K.col, o.kind === 'truck' ? 14 : 12, 'center', 0, true);
+      text(lane.dir > 0 ? '>' : '<', lane.dir > 0 ? x0 + w - 6 : x0 + 6, sy + 1, K.col, 12, 'center', 0, true); // the front
+    }
+  } else if (lane.type === 'stream') {
+    ctx.fillStyle = '#1e0c10'; ctx.fillRect(0, top, WW, CELL);
+    ctx.font = `14px ${FONT}`; ctx.textAlign = 'left'; ctx.fillStyle = '#ff5f5f44';
+    const flow = reduced ? 0 : ((time * lane.speed * 0.4 * lane.dir) % 16.8 + 16.8) % 16.8;
+    ctx.fillText('~^'.repeat(30), flow - 16.8, sy + 2);
+    for (const o of lane.objs) {
+      if (o.x + o.w / 2 < -10 || o.x - o.w / 2 > WW + 10) continue;
+      slab(o.x - o.w / 2 + 2, sy - 14, o.w - 4, 28, '#13262a', C.cyan);
+      text(`PR #${o.no}`, o.x, sy + 1, C.cyan, 11, 'center', 0, true);
+    }
+  } else {
+    ctx.fillStyle = '#101114'; ctx.fillRect(0, top, WW, CELL);
+    ctx.fillStyle = '#4b525c';
+    ctx.fillRect(0, sy - 9, WW, 2); ctx.fillRect(0, sy + 7, WW, 2);
+    for (let x = 4; x < WW; x += 16) ctx.fillRect(x, sy - 12, 4, 24);
+    const warn = !lane.train && lane.t < 1.1, on = warn && (reduced || Math.floor(time * 6) % 2);
+    for (const x of [10, WW - 10]) text('!', x, sy, on ? C.red : '#4b525c', 16, 'center', on ? 10 : 0, true);
+    text('deploy', WW / 2, top + 6, '#ffffff1c', 9, 'center');
+    if (lane.train) {
+      const t = lane.train, x0 = t.x - t.w / 2;
+      slab(x0, sy - 15, t.w, 30, '#ff5f5f30', C.red);
+      ctx.save(); ctx.beginPath(); ctx.rect(x0, sy - 15, t.w, 30); ctx.clip();
+      text('▓▓▓▓▓▓ deploy → main ▓▓▓▓▓▓', t.x, sy + 1, C.red, 15, 'center', 0, true);
+      ctx.restore();
+    }
+  }
+}
+function drawFigure(x, y, time) {
+  let sx = 1 + 0.25 * (reduced ? 0 : p.sq), sy = 1 - 0.25 * (reduced ? 0 : p.sq), col = C.orange;
+  if (state === 'dead') {
+    col = C.red;
+    if (deadKind === 'hit') { sx = 1.35; sy = 0.35; }
+    else if (deadKind === 'drown') { const k = Math.max(0, 1 - deadT * 1.5); sx = k; sy = k; }
+  }
+  const lift = p.hop ? Math.sin(Math.PI * Math.min(1, p.hop.t)) * 10 : 0;
+  ctx.save(); ctx.translate(x, y + FIG_H / 2 - lift); ctx.scale(sx, sy);
+  const x0 = -FIG_W / 2, y0 = -FIG_H;
+  ctx.fillStyle = col; ctx.shadowColor = col; ctx.shadowBlur = 10;
+  FIG.forEach((row, r) => [...row].forEach((ch, c) => { if (ch === '#') ctx.fillRect(x0 + c * PXS, y0 + r * PXS, PXS + 0.3, PXS + 0.3); }));
+  ctx.shadowBlur = 0; ctx.fillStyle = '#1a0d08';
+  const ex = p.face.x * 0.6, ey = p.face.y > 0 ? 0 : p.face.y < 0 ? 1.4 : 0.7;
+  for (const c of [3, 7]) ctx.fillRect(x0 + (c + ex) * PXS, y0 + ey * PXS, PXS, PXS * 1.6);
+  ctx.restore();
+  if (pw.sudo && state !== 'dead') { ctx.strokeStyle = '#5fd7d7aa'; ctx.setLineDash([4, 4]); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, 19, time * 2, time * 2 + 6.28); ctx.stroke(); ctx.setLineDash([]); }
+  if (gameT < p.immune && state === 'play') { ctx.strokeStyle = '#5fd7d7'; ctx.beginPath(); ctx.arc(x, y, 22, 0, 6.28); ctx.stroke(); }
+}
+function drawWorld(time) {
+  const rTop = Math.ceil(-camY / CELL) + 1, rBot = Math.floor((-camY - VH) / CELL) - 1;
+  for (let r = rBot; r <= rTop; r++) { const lane = lanes.get(r); if (lane) drawLane(lane, rowY(r), time); }
+  drawFigure(p.x, p.y, time);
+  // the watchdog swoops in from the top of the view
+  if (state === 'dead' && deadKind === 'watchdog') {
+    const f = Math.min(1, deadT / 0.5), y = camY - 20 + (p.y - camY + 20) * f;
+    text('[watchdog]', p.x, y - 18, C.red, 13, 'center', 12, true);
+    text('▼', p.x, y - 4, C.red, 14, 'center', 8);
+  }
+  for (const q of parts) { ctx.globalAlpha = Math.max(0, q.life / 0.8); text(q.ch, q.x, q.y, q.col, 14, 'center'); }
+  for (const f of floats) { ctx.globalAlpha = Math.min(1, f.life); text(f.txt, f.x, f.y, f.col, 12, 'center', 6, true); }
+  ctx.globalAlpha = 1;
+}
+
+const GLYPHS = {
+  C: [' ####', '#    ', '#    ', '#    ', ' ####'], L: ['#    ', '#    ', '#    ', '#    ', '#####'],
+  A: [' ### ', '#   #', '#####', '#   #', '#   #'], U: ['#   #', '#   #', '#   #', '#   #', ' ### '],
+  D: ['#### ', '#   #', '#   #', '#   #', '#### '], E: ['#####', '#    ', '#### ', '#    ', '#####'],
+  N: ['#   #', '##  #', '# # #', '#  ##', '#   #'], S: [' ####', '#    ', ' ### ', '    #', '#### '],
+};
+function drawLogo(y0) {
+  const word = 'CLAUDE LANES', cols = 68, cw = Math.min(9, viewW * 0.86 / cols), ch = cw * 1.15;
+  const x0 = (viewW - cols * cw) / 2, reveal = reduced ? 99 : menuT * 140;
+  let x = 0;
+  for (const L of word) {
+    if (L === ' ') { x += 3; continue; }
+    GLYPHS[L].forEach((row, ry) => [...row].forEach((c, rx) => {
+      if (c !== '#' || x + rx > reveal) return;
+      const px = x0 + (x + rx) * cw, py = y0 + ry * ch;
+      ctx.fillStyle = '#7a3b26'; ctx.fillRect(px + cw * 0.3, py + ch * 0.3, cw - 1, ch - 1);
+      ctx.fillStyle = C.orange; ctx.fillRect(px, py, cw - 1, ch - 1);
+    }));
+    x += 6;
+  }
+  return y0 + 5 * ch;
+}
+function drawMenu() {
+  ctx.fillStyle = '#0d0f12d8'; ctx.fillRect(0, 0, viewW, VH);
+  const yEnd = drawLogo(70), mid = viewW / 2;
+  text('$ ./claude-lanes --menu', mid, yEnd + 30, C.green, 14, 'center');
+  const rows = ['play', 'high scores', `sound: ${muted ? 'off' : 'on'}`, 'exit'];
+  const left = mid - 100, y0 = yEnd + 84;
+  rows.forEach((r, i) => {
+    const y = y0 + i * 38, sel = i === menuSel;
+    if (sel && hovered(left - 10, y, 210, 32)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 16, 210, 32); }
+    text((sel ? '> ' : '  ') + r, left, y, sel ? C.orange : C.ink, 18, 'left', sel ? 8 : 0, sel);
+    uiHits.push({x: left - 10, y, w: 210, h: 32, row: i, act: () => { menuSel = i; activate(i); }});
+  });
+  const desc = ['cross the bus. dodge deploys. ride the PRs.', 'cat ~/.claude_lanes_history', 'retro beeps, toggle any time with M', 'cd .. (back to the arcade game select)'][menuSel];
+  const yd = y0 + rows.length * 38 + 8;
+  text(desc, mid, yd, '#8b949e', 13, 'center');
+  text(`best: ${best} rows`, mid, yd + 28, C.yellow, 13, 'center');
+  text('arrows / WASD / swipe to hop · space / click: forward', mid, VH - 70, '#8b949e', 12, 'center');
+  text("don't idle: the watchdog bites · P pause · esc exit", mid, VH - 50, '#8b949e', 12, 'center');
+}
+function drawScores(y, w, mid) {
+  const x = mid - w / 2 + 20;
+  text('$ cat ~/.claude_lanes_history', x, y, C.green, 14, 'left');
+  if (!top5.length) { text('(empty) no runs yet', x, y + 30, '#8b949e', 13, 'left'); return; }
+  top5.forEach((e, i) => text(scoreLine(e, i), x, y + 30 + i * 22, i === lastRank && state === 'dead' ? C.orange : C.ink, 12, 'left', 0, i === lastRank && state === 'dead'));
+}
+function drawGutters() {
+  if (colX <= 0) return;
+  ctx.fillStyle = '#090a0d'; ctx.fillRect(0, 0, colX, VH); ctx.fillRect(colX + WW, 0, colX + 1, VH);
+  ctx.fillStyle = '#ffffff12'; ctx.fillRect(colX - 1, 0, 1, VH); ctx.fillRect(colX + WW, 0, 1, VH);
+  if (colX < 150) return;
+  // a traffic log that scrolls with the crossing
+  const MSG = ['GET /lanes 200', 'POST /hop 201', 'GET /coin 200', 'PUT /deploy 202', 'GET /404 404', 'POST /pr 201', 'GET /dev/null 410', 'PATCH /watchdog 429'];
+  const step = 26, base = Math.floor(-camY * 0.5 / step);
+  ctx.save(); ctx.beginPath(); ctx.rect(colX + WW + 1, 48, colX, VH - 48); ctx.clip();
+  for (let i = -1; i < VH / step + 2; i++) {
+    const n = base - i, y = i * step + ((-camY * 0.5) % step);
+    text(`${String(Math.abs(n) % 60).padStart(2, '0')}:${String((Math.abs(n) * 7) % 60).padStart(2, '0')}`, colX + WW + 16, y, '#e5c07b30', 11, 'left');
+    text(MSG[Math.abs(n) % MSG.length], colX + WW + 64, y, '#ffffff24', 11, 'left');
+  }
+  ctx.restore();
+}
+function drawHud() {
+  const wide = colX >= 150, hx = wide ? 14 : colX + 10, mid = colX + WW / 2;
+  let y = wide ? 28 : 22;
+  const line = (s, col) => { text(s, hx, y, col, 12, 'left', 0, true); y += 18; };
+  line(`row ${maxRow}`, '#8b949e');
+  if (pw.sudo) line('[sudo] one hit', C.cyan);
+  if (pw.nice > 0) line(`[nice] ${bar(pw.nice / 5)}`, C.magenta);
+  if (idleT > 4 && state === 'play') line(`[watchdog] ${bar(1 - (idleT - 4) / (IDLE_MAX - 4))}`, C.red);
+  if (lvlMsgT > 0 && (reduced || lvlMsgT < 2 || Math.floor(lvlMsgT * 6) % 2)) text(`[warn] difficulty → lvl ${lvlShown}`, mid, wide ? 30 : y + 8, C.yellow, 13, 'center', 6);
+}
+function drawOverlays() {
+  uiHits = [];
+  const mid = viewW / 2;
+  if (state === 'play' || state === 'paused' || state === 'ready') drawHud();
+  if (state === 'play') button('[P] pause', colX >= 150 ? viewW - 10 : colX + WW - 6, 24, pause, 'right', 12, '#8b949e');
+  if (state === 'ready') {
+    box(mid - 180, 170, 360, 170);
+    text(`$ sleep ${Math.max(0, readyT).toFixed(1)} && ./claude-lanes --cross`, mid, 200, C.green, 13, 'center');
+    text(String(Math.ceil(readyT)), mid, 256, C.orange, 56 + (reduced ? 0 : (readyT % 1) * 14), 'center', 20, true);
+    text('hop to start', mid, 312, '#8b949e', 13, 'center');
+  }
+  if (state === 'menu') drawMenu();
+  else if (state === 'scores') {
+    ctx.fillStyle = '#0d0f12e6'; ctx.fillRect(0, 0, viewW, VH);
+    const w = Math.min(viewW - 16, 480);
+    box(mid - w / 2, 180, w, 250);
+    drawScores(212, w, mid);
+    button('[esc] back', mid, 400, () => { state = 'menu'; sfx.menu(); }, 'center', 14, '#8b949e');
+  } else if (state === 'paused') {
+    const w = Math.min(viewW - 16, 380);
+    box(mid - w / 2, 230, w, 150);
+    text('^Z', mid - w / 2 + 20, 262, C.ink, 15, 'left');
+    text('[1]+  Stopped    ./claude-lanes', mid - w / 2 + 20, 290, C.yellow, 14, 'left');
+    buttonPair(['[P] resume', resume, C.orange], ['[Q] quit', toMenu, '#8b949e'], mid, 344, 14);
+  } else if (state === 'dead' && deadT > 0.35) {
+    const w = Math.min(viewW - 16, 480);
+    box(mid - w / 2, 130, w, 360);
+    text('segfault (core dumped)', mid, 166, C.red, 22, 'center', 10, true);
+    text(deadWhy, mid, 196, '#8b949e', 13, 'center');
+    text(`exited: ${maxRow} rows · ${coins} { } · lvl ${curLvl()}`, mid, 222, C.ink, 13, 'center');
+    drawScores(268, w, mid);
+    if (deadT > 0.5) buttonPair(['[space] restart', begin, C.orange], ['[esc] menu', toMenu, '#8b949e'], mid, 460, 14);
+  }
+}
+function draw(time) {
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, cv.width, cv.height); // letterbox
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, dpr * offY);
+  ctx.textBaseline = 'middle';
+  drawGutters();
+  ctx.fillStyle = C.bg; ctx.fillRect(colX, 0, WW, VH);
+  const sh = reduced ? 0 : shake;
+  ctx.save();
+  ctx.beginPath(); ctx.rect(colX, 0, WW, VH); ctx.clip();
+  ctx.translate(colX + rnd(-sh, sh), -camY + rnd(-sh, sh));
+  drawWorld(time);
+  ctx.restore();
+  drawOverlays();
+}
+
+// ---------- loop ----------
+function setHud(k, v) { if (hudCache[k] !== v) { hudCache[k] = v; hud[k].textContent = v; } }
+let last = performance.now(), acc = 0;
+function tick(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  const time = now / 1000;
+  menuT += dt;
+  if (state !== 'paused') {
+    acc += dt;
+    const was = state;
+    while (acc >= 1 / 120) { step(1 / 120); acc -= 1 / 120; if (state !== was) { acc = 0; break; } }
+  }
+  if (state === 'ready') {
+    const before = Math.ceil(readyT); readyT -= dt;
+    if (readyT <= 0) { readyT = 0; state = 'play'; tone(880, 0.12, 'square', 0.05); }
+    else if (Math.ceil(readyT) !== before) tone(440, 0.08, 'square', 0.04);
+  }
+  if (state === 'play') {
+    // the camera follows the player up and, once you've started, creeps on by itself
+    const target = p.y - VH * 0.68;
+    if (target < camY) camY += (target - camY) * Math.min(1, dt * 5);
+    if (maxRow > 0) camY -= lerp(10, 34, diff(maxRow)) * dt * slow();
+    generate();
+    const lvl = curLvl();
+    if (lvl > lvlShown) { lvlShown = lvl; lvlMsgT = 2.5; sfx.lvl(); }
+  } else if (state === 'dead') deadT += dt;
+  lvlMsgT = Math.max(0, lvlMsgT - dt);
+  shake = shake > 0.3 ? shake * Math.pow(0.002, dt) : 0;
+  for (const q of parts) { q.vy += 700 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
+  if (parts.length) parts = parts.filter(q => q.life > 0);
+  for (const f of floats) { f.y -= 40 * dt; f.life -= dt; }
+  if (floats.length) floats = floats.filter(f => f.life > 0);
+  setHud('score', maxRow); setHud('coins', coins); setHud('lvl', curLvl()); setHud('best', best);
+  draw(time);
+}
+function frame(now) {
+  requestAnimationFrame(frame); // scheduled first, so one exception can't stop the loop
+  try { tick(now); } catch (err) { console.error(err); }
+}
+
+reset();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
