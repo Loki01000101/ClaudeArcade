@@ -444,7 +444,7 @@ function drawPiece(t, side, x, y, size) {
 
 // ---------- game state ----------
 let state = 'menu', mode = 'ai', menuSel = 0, menuT = 0, uiHits = [], mouse = null;
-let g = null, sel = -1, cursor = -1, kbd = false, flipped = false, drag = null, promo = null, anim = null, resignArm = 0, overT = 0;
+let g = null, sel = -1, cursor = -1, kbd = false, flipped = false, drag = null, promo = null, anim = null, resignArm = 0, overT = 0, viewBoard = false; // viewBoard: game over with the result box hidden
 let parts = [];
 let worker = null, aiReq = 0, thinking = null, aiDone = null;
 const other = c => c === 'w' ? 'b' : 'w';
@@ -457,7 +457,7 @@ function begin(m) {
   cancelAI();
   mode = m; g = newGame(); state = 'play';
   flipped = m === 'ai' && opts.side === 'b';
-  sel = -1; cursor = -1; drag = null; promo = null; anim = null; resignArm = 0; parts = [];
+  sel = -1; cursor = -1; drag = null; promo = null; anim = null; resignArm = 0; parts = []; viewBoard = false;
   updateAria();
 }
 function toMenu() { cancelAI(); g = newGame(); state = 'menu'; menuT = 0; sel = -1; promo = null; drag = null; anim = null; flipped = false; updateAria(); }
@@ -480,7 +480,7 @@ function play(m) {
   updateAria();
 }
 function finish(st, winner) {
-  g.result = {st, winner}; state = 'over'; overT = 0; sel = -1; promo = null;
+  g.result = {st, winner}; state = 'over'; overT = 0; sel = -1; promo = null; viewBoard = false;
   if (mode === 'ai' && !g.recorded) {
     g.recorded = true;
     if (!winner) rec.d++; else if (winner === opts.side) rec.w++; else rec.l++;
@@ -504,7 +504,7 @@ function undo() {
   pop();
   if (mode === 'ai') while (g.hist.length && g.s.turn !== opts.side) pop();
   g.legal = E.legal(g.s); g.result = null; state = 'play';
-  sel = -1; promo = null; anim = null; drag = null; resignArm = 0;
+  sel = -1; promo = null; anim = null; drag = null; resignArm = 0; viewBoard = false;
   sfx.undo(); updateAria();
 }
 function resign() {
@@ -514,6 +514,7 @@ function resign() {
   cancelAI(); finish('resign', other(loser));
 }
 function flip() { flipped = !flipped; sfx.menu(); }
+function toggleView() { if (state === 'over') { viewBoard = !viewBoard; overT = Math.max(overT, 0.5); sfx.menu(); } }
 function burst(sq, side) {
   const {x, y} = sqCenter(sq), colr = side === 'w' ? C.orange : C.ink;
   for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, sp = 60 + Math.random() * 180; parts.push({x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, life: 0.4 + Math.random() * 0.4, col: colr, ch: Math.random() < 0.5 ? '*' : '·'}); }
@@ -606,6 +607,7 @@ addEventListener('keydown', e => {
     else if (k === 'Escape' || k === 'KeyQ') toMenu();
     else if (k === 'KeyU') undo();
     else if (k === 'KeyF') flip();
+    else if (k === 'KeyV') toggleView();
     return;
   }
   if (state !== 'play') return;
@@ -638,6 +640,7 @@ screen.addEventListener('pointerdown', e => {
   const h = hitAt(pos.x, pos.y);
   if (h) { h.act(); return; }
   if (state === 'paused') { resume(); return; }
+  if (state === 'over' && viewBoard && sqAt(pos.x, pos.y) >= 0) { toggleView(); return; } // a click on the board brings the result back
   if (state !== 'play') return;
   if (promo) { promo = null; sfx.menu(); return; } // a click off the picker cancels it
   const sq = sqAt(pos.x, pos.y);
@@ -838,7 +841,7 @@ function drawPanel(L) {
 
 function statusLine() { // [text, colour]
   if (state === 'menu') return null;
-  if (g.result) return [resultText().title + ' · ' + resultText().line, C.yellow];
+  if (g.result) return [resultText().title + ' · ' + resultText().line + (viewBoard ? ' · [V] results' : ''), C.yellow];
   if (resignArm > 0) return [`press R again to resign as ${SHORT[mode === 'ai' ? opts.side : g.s.turn]}`, C.red];
   if (promo) return ['choose a promotion: Q R B N (or click)', C.cyan];
   if (thinking) return [`${NAME[g.s.turn]} is thinking` + '.'.repeat(1 + Math.floor(Date.now() / 300) % 3), C.cyan];
@@ -859,7 +862,9 @@ function drawPlay(time) {
   const st = statusLine();
   if (st) text(st[0], L.bx - 4, 18, st[1], 13, 'left', 0, true);
   if (L.wide) drawPanel(L);
-  else if (state === 'play') buttonRow([['[U] undo', undo, C.soft], ['[F] flip', flip, C.soft], [resignArm > 0 ? '[R] sure?' : '[R] resign', resign, resignArm > 0 ? C.red : C.soft], ['[P] pause', pause, C.soft]], L.bx + BW / 2, WH - 22, 12);
+  if (state === 'over' && viewBoard) buttonRow([['[V] results', toggleView, C.orange], ['[space] rematch', () => begin(mode), C.soft], ['[esc] menu', toMenu, C.soft]],
+    L.wide ? L.px + Math.min(340, viewW - L.px - 24) / 2 : L.bx + BW / 2, L.wide ? WH - 26 : WH - 22, 12);
+  else if (!L.wide && state === 'play') buttonRow([['[U] undo', undo, C.soft], ['[F] flip', flip, C.soft], [resignArm > 0 ? '[R] sure?' : '[R] resign', resign, resignArm > 0 ? C.red : C.soft], ['[P] pause', pause, C.soft]], L.bx + BW / 2, WH - 22, 12);
   if (promo && state === 'play') drawPromo();
   const cx = L.bx + BW / 2;
   if (state === 'paused') {
@@ -868,7 +873,7 @@ function drawPlay(time) {
     text('^Z', cx - w / 2 + 24, 220, C.ink, 15, 'left');
     text('[1]+  Stopped    ./claude-chess', cx - w / 2 + 24, 248, C.yellow, 15, 'left');
     buttonRow([['[P] resume', resume, C.orange], ['[Q] quit to menu', toMenu, C.soft]], cx, 302, 14);
-  } else if (state === 'over' && overT > 0.5) {
+  } else if (state === 'over' && overT > 0.5 && !viewBoard) {
     const r = g.result, w = Math.min(BW - 16, 420), {title, line} = resultText();
     const good = !r.winner ? C.yellow : mode === 'ai' ? (r.winner === opts.side ? C.green : C.red) : C.orange;
     box(cx - w / 2, 170, w, 196);
@@ -876,7 +881,7 @@ function drawPlay(time) {
     text(line, cx, 236, C.ink, 14, 'center');
     if (mode === 'ai') text(`record: ${rec.w}W ${rec.l}L ${rec.d}D`, cx, 262, C.yellow, 13, 'center');
     buttonRow([['[space] rematch', () => begin(mode), C.orange], ['[esc] menu', toMenu, C.soft]], cx, 302, 14);
-    button('[U] undo', cx, 340, undo, 'center', 12, C.soft);
+    buttonRow([['[V] view board', toggleView, C.soft], ['[U] undo', undo, C.soft]], cx, 340, 12);
   }
 }
 

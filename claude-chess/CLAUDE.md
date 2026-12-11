@@ -57,7 +57,7 @@ section comments:
 | Play | click a piece then a target, or drag and drop; arrows/WASD cursor + Space/Enter select and place; U undo; F flip; R twice resign; P pause; Esc deselects, then pauses; M mute |
 | Promotion | Q/R/B/N or 1–4, ↑↓ + Enter, or click; Esc or a click elsewhere cancels |
 | Paused | P / Esc / Space / Enter / click resume; Q menu |
-| Over | Space / Enter rematch; Esc / Q menu; U undo the last move; F flip |
+| Over | Space / Enter rematch; Esc / Q menu; U undo the last move; F flip; V view board (hides the result box, V or a click on the board brings it back) |
 | Menu | ↑↓ select, ←→ change difficulty / side, Space / Enter run; Esc or the `exit` row goes to `../index.html#games` |
 
 Undo takes back one ply in hot-seat. Against the computer it goes back to the human's last turn, and it
@@ -76,7 +76,5 @@ cancels a search that is still running.
   It works, but freezes the page for up to the time budget.
 - **Repetition:** the search doesn't detect repetition, so the AI can walk into a threefold draw when
   it's winning.
-- **Game-over box:** it covers the middle of the board. There is no "view board" toggle yet; U undoes
-  instead.
 - **Ideas for later:** clocks, move history navigation, PGN export, a hint key, settings for themes and
   sounds, an opening book, smarter AI personalities.
