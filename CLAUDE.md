@@ -20,9 +20,11 @@ claude-arcade/
 ```
 
 - One folder per game, named `claude-<name>` in kebab-case, with `index.html` as its entry point.
-- Every game gets an entry in the hub's `GAMES` array (see "Hub intro"). Its `href` points to
+- **Every new game must be added to the hub, with a preview.** A game isn't finished until it has an
+  entry in the hub's `GAMES` array, with a `preview` function that draws a looping attract scene in the
+  game's own look (see "Adding a game" under "Hub intro"). Its `href` points to
   `claude-<name>/index.html` (not the bare folder), so the link also works when the file is opened
-  locally.
+  locally. Run `node tests/hub-walkthrough.mjs` afterwards.
 - Read the game's own `CLAUDE.md` before changing it.
 
 ## Hub intro
