@@ -111,7 +111,11 @@ Append an entry to `GAMES`, in this shape:
 
 - `title` uses the block font (A–Z in `GLYPHS`).
 - `preview` draws one attract-loop frame. See `drawSwing`, which keeps to the game's own look in a few
-  lines.
+  lines, and `drawChess` (a scripted scholar's mate on a mini board, using its own tiny 8×8 piece
+  bitmaps because games share no code).
+- **Keep the top centre clear.** The box draws its block title over roughly the top third of the
+  canvas, so put the scene below it or to its sides. The preview must also look sane at the portrait
+  box size, which is very small.
 - The prompt line's "N games installed" count, the paging and the construction padding all update
   automatically.
 
@@ -258,6 +262,13 @@ renamed.
      sed -n '/^<script>$/,/^<\/script>$/p' claude-swing/index.html | sed '1d;$d' > "$TEMP/check.js" && node --check "$TEMP/check.js"
      ```
   2. Playing it in Chrome: desktop, plus a narrow or portrait window; keyboard, mouse and touch emulation.
+     Scripted play works well: a scratch CDP script (kept outside the repo, e.g. in the session
+     scratchpad) reuses the walkthrough's helpers and loads a patched copy of the game that exposes a
+     `window.__t` hook. See `claude-chess/CLAUDE.md` → Verification.
+- **Line endings:** files are LF in the working tree (`core.autocrlf=true` warns about CRLF on add;
+  that's fine). Python's text mode on this Windows machine writes CRLF, so always open files with
+  `newline=''` when scripting edits, or run `sed -i 's/\r$//'` afterwards. A CRLF file breaks the
+  `sed` syntax-check line and exact-match test patches.
 - **Git:**
   - Work on `main`, one commit per logical change.
   - Subjects are imperative ("Keep the rope through pause…"), and the body explains the bug and the fix.
@@ -272,3 +283,20 @@ renamed.
   6. Add a `GAMES` entry in the hub, with a `preview` function (see "Adding a game"), and give its way back
      checks in `tests/hub-walkthrough.mjs` (the locked-slot check targets the first empty slot).
   7. Add the game's `CLAUDE.md`.
+
+## Roadmap / parked decisions
+
+- **Games:** Claude Swing and Claude Chess. The user builds games in rounds: core first, then features.
+  The chess "ideas for later" list is in `claude-chess/CLAUDE.md`.
+- **User accounts are parked** (requested and deferred on 2026-12-11). The request:
+  - pressing start on the hub's first menu prints `sign in? Y/N`
+  - users have a short username and a 4-digit PIN
+  - high scores, win records and stats are saved per user across all games
+  - N plays as a guest whose data lasts only for the session (sessionStorage, gone when the tab
+    closes)
+- **Before building accounts,** settle the open storage question with the user. They pictured a file in
+  this folder, which a static Pages site can't write. The options offered were localStorage plus a
+  users.json export/import (recommended), a cloud backend, or Chrome's file picker. They haven't chosen.
+- **If accounts are built:** each game stays self-contained (no shared JS file). Copy a small user
+  helper into the hub and each game, and keep the signed-in user under one arcade-wide key, e.g.
+  `claude-arcade-user`.

@@ -7,6 +7,27 @@ computer at three difficulties, with either side playable, and either can start 
 arranged on the setup screen. Shared style and tech rules are in
 `../CLAUDE.md`.
 
+## Look (decided with the user)
+
+- **Board:** strictly black and white: light `#c9d1d9`, dark `#101215`, each with a faint dot dither. It
+  is rendered once per size into `boardCache`. Colour comes only from the pieces and the UI marks:
+  - orange: selection
+  - cyan: legal-move dots and capture rings
+  - yellow: last move
+  - red: check glow
+  - green dashed: keyboard cursor
+- **Kings:** the two icons, filling the whole 16×16 grid with no base.
+  - Claude: 8 teardrop spokes, matching the `✻` used across the arcade.
+  - ChatGPT: an *original* pixel take on the knot (six lobes, a hex hole, pinwheel link lines in the
+    mid-grey `x` tone). It is not a copy of the trademarked mark.
+- **Other pieces:** the user picked classic silhouettes plus a side motif (`EMB`) over Unicode glyphs
+  or renamed "AI" pieces. Keep them readable as chess.
+- **Palettes (`PAL`):**
+  - Claude: orange body, light top-left edge, dark bottom-right edge, cream motif, near-black outline.
+  - ChatGPT: near-black body, light grey `#d0d7de` outline (so it reads on dark squares), grey motif.
+- **Checking sprites:** to look at them large, draw `sprite(t, side, 6)` onto an overlay canvas (see
+  Verification).
+
 ## Code map
 
 Everything is in `index.html`, inside one `<script>` block, split by `// ---------- … ----------`
@@ -83,5 +104,31 @@ cancels a search that is still running.
   It works, but freezes the page for up to the time budget.
 - **Repetition:** the search doesn't detect repetition, so the AI can walk into a threefold draw when
   it's winning.
+- **Portrait setup:** the palette tiles are about 19 CSS px on a phone. They work, but are small for
+  touch.
 - **Ideas for later:** clocks, move history navigation, PGN export, a hint key, settings for themes and
   sounds, an opening book, smarter AI personalities.
+
+## Verification
+
+1. **Syntax check:** the `sed … | node --check` line from `../CLAUDE.md`, with `claude-chess/index.html`.
+2. **Perft:** in Node, extract the engine with
+   `sed -n '/^function Engine() {$/,/^const E = Engine();$/p' claude-chess/index.html` and run `E.perft`.
+   Or open `index.html?perft` and read `window.perftResult`. The hub walkthrough also does this.
+3. **`node tests/hub-walkthrough.mjs`:** it covers the chess box, the red close, the exit row (6×
+   ArrowDown on the menu), Esc, and perft.
+4. **Gameplay:** drive it with a scratch CDP script (outside the repo), built on the helpers in
+   `tests/hub-walkthrough.mjs`.
+   - Load a *patched copy* of the page that replaces `g = newGame();\nrequestAnimationFrame(frame);`
+     with the same plus `window.__t = {...}`. That hook exposes `sqCenter`→page coordinates and the
+     values of `g`, `state`, `setup`, `promo` and `viewBoard`, so clicks can target squares.
+   - Scenarios that have passed before:
+     - scholar's mate by clicks and a drag, then V view board and undo
+     - promotion picker (N), and O-O by keyboard
+     - vs cpu: it replies; undo takes back 2 plies
+     - playing as black: the cpu opens
+     - R R resigns
+     - setup: C, K, Shift+K, drag a piece, the validation errors, start hot-seat, mate, rematch replays
+       the setup
+     - the setup survives a reload; T then V makes the cpu move first
+     - portrait screenshots
