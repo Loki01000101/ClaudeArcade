@@ -8,177 +8,295 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
 <style>
-/* Arcade hub. Intro: an unplugged cabinet in a dark room; click the plug -> it powers on -> the camera
-   zooms into its screen -> the terminal menu (same shell as the games, see CLAUDE.md) fades in. */
+/* Arcade hub (see CLAUDE.md "Hub intro"). A pixel-art 80s cabinet sits unplugged in a dark room. Plug it in
+   and its CRT shows the terminal menu (#tv); the camera zooms until that terminal fills the viewport. */
 :root{color-scheme:dark;--mono:"JetBrains Mono",ui-monospace,Consolas,monospace;--lit:radial-gradient(ellipse at center,#151b22 0%,#0a0c0f 75%)}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%}
 body{margin:0;background:#121418;color:#c9d1d9;font:16px/1.5 var(--mono);overflow:hidden}
+button{font:inherit;color:inherit}
 
 /* ---------- room / cabinet scene ---------- */
-.stage{position:fixed;inset:0;transform-origin:0 0;will-change:transform}
-.stage.zooming{transition:transform 1.4s cubic-bezier(.6,0,.2,1)}
-.stage svg{display:block;width:100%;height:100%;overflow:visible}
+.stage{position:fixed;inset:0;transform-origin:0 0}
+.stage.zooming{transition:transform 1.4s cubic-bezier(.6,0,.2,1);will-change:transform}
+.stage>svg{position:absolute;inset:0;display:block;width:100%;height:100%;overflow:visible}
+.stage.zoomed>svg{visibility:hidden}
 .stage::after{content:"";position:absolute;inset:0;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,#0000 45%,#000a)}
+.stage.zoomed::after{display:none}
 .stage text{font-family:var(--mono)}
-.plug{cursor:pointer;outline:none}
+.plug,.screen-btn{outline:none}
+.plug{cursor:pointer}
 .plug .ring{opacity:.35;animation:pulse 1.6s ease-in-out infinite}
 .plug:hover .ring,.plug:focus-visible .ring{opacity:1;stroke-dasharray:none}
 .plug:hover .plug-body,.plug:focus-visible .plug-body{transform:translateY(-3px)}
 .plug .plug-body{transition:transform .15s}
-.stage.on .plug .ring,.stage.on .plug .hit{display:none}
-.stage.on .plug{cursor:default}
+.stage.on .plug .ring{display:none}
 .stage.on .prong{display:none} /* pushed into the socket */
 @keyframes pulse{50%{opacity:.8}}
-#hint{transition:opacity .3s}
-.stage.on #hint{opacity:0}
+.screen-btn{cursor:default;stroke:none}
+body[data-state=on] .screen-btn{cursor:zoom-in}
+body[data-state=on] .screen-btn:hover,.screen-btn:focus-visible{stroke:#d97757;stroke-width:3}
+.hint{display:none}
+body[data-state=off] #hintOff,body[data-state=on] #hintOn{display:inline}
 /* powered-on pieces start hidden */
-.marq-lit,.lit,.coin-lit,.wall-glow{opacity:0}
+.marq-lit,.lit-glass,.coin-lit,.wall-glow{opacity:0}
+.bz{fill:#4a4f57;transition:fill .4s .5s}
 .beam{opacity:0;transform-box:fill-box;transform-origin:center}
 .stage.on .marq-lit{animation:flick .75s steps(1) forwards}
 .stage.on .coin-lit{transition:opacity .3s .45s;opacity:1}
 .stage.on .wall-glow{transition:opacity 1.2s .3s;opacity:1}
+.stage.on .bz{fill:#e5c07b}
 .stage.on .beam{animation:crt .75s .3s ease-out forwards}
-.stage.on .lit{animation:show .25s .9s forwards}
-.stage.on .blink{animation:blink 1s 1.2s steps(1) infinite}
+.stage.on .lit-glass{animation:show .2s .85s forwards}
 @keyframes flick{0%{opacity:.25}12%{opacity:1}22%{opacity:.15}38%{opacity:1}48%{opacity:.35}62%,100%{opacity:1}}
 @keyframes crt{0%{opacity:1;transform:scale(0,.012)}35%{opacity:1;transform:scale(1,.012)}75%{opacity:1;transform:scale(1,1)}100%{opacity:0;transform:scale(1,1)}}
+@keyframes crtoff{0%{opacity:1;transform:scale(1,1)}45%{opacity:1;transform:scale(1,.015)}85%{opacity:1;transform:scale(.03,.015)}100%{opacity:0;transform:scale(0,0)}}
 @keyframes show{to{opacity:1}}
 @keyframes blink{50%{opacity:0}}
-/* skip / reduced motion: jump to the end state */
-.stage.instant .marq-lit,.stage.instant .lit,.stage.instant .coin-lit,.stage.instant .wall-glow{animation:none;transition:none;opacity:1}
+.stage.instant .marq-lit,.stage.instant .lit-glass,.stage.instant .coin-lit,.stage.instant .wall-glow{animation:none;transition:none;opacity:1}
 .stage.instant .beam{display:none}
+.stage.powerdown .beam{animation:crtoff .5s ease-in forwards}
 
-/* corner buttons */
-.chrome{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:3}
-.chrome button{font:700 13px var(--mono);color:#8b949e;background:#0d0f12cc;border:1px solid #ffffff22;padding:6px 10px;cursor:pointer}
-.chrome button:hover,.chrome button:focus-visible{color:#fff;border-color:#d97757;background:#d9775726;outline:none}
-
-/* ---------- menu: the inside of the screen ---------- */
-.menu{position:fixed;inset:0;z-index:2;display:grid;place-items:center;padding:clamp(8px,3vw,32px);background:var(--lit);overflow:auto;opacity:0;transition:opacity .35s}
-.menu[hidden]{display:none}
-.menu.show{opacity:1}
-.menu::after{content:"";position:fixed;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0009)}
+/* ---------- the terminal on the cabinet screen ---------- */
+.tv{position:absolute;left:0;top:0;width:100%;height:100%;transform-origin:0 0;opacity:0;pointer-events:none;overflow:hidden}
+.tv-inner{width:100%;height:100%;overflow:auto;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+.tv::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0009)}
+.stage.on .tv{animation:show .25s .9s forwards}
+.stage.instant .tv{animation:none;opacity:1}
+.stage.zoomed .tv{pointer-events:auto;background:var(--lit)}
 .term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
 .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
 .bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
 .bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
 .bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screen{position:relative;min-height:clamp(300px,64vh,600px);padding:clamp(16px,3vw,32px);color:#c9d1d9;font-size:14px}
-.logo{display:block;width:min(100%,640px);height:auto;margin:8px 0 22px}
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 p{margin:0 0 6px}
 .u{color:#87d75f}.p{color:#5fafff}.dim{color:#8b949e}.y{color:#e5c07b}
-.ls{list-style:none;margin:4px 0 22px;padding:0}
-.ls a{display:grid;grid-template-columns:auto auto 1fr;gap:0 2ch;padding:4px 8px;margin:0 -8px;color:inherit;text-decoration:none;border:1px solid transparent}
-.ls a:hover,.ls a:focus-visible{background:#d9775726;border-color:#d97757;outline:none}
-.ls .name{color:#5fd7d7;font-weight:700}
-.ls a:hover .name,.ls a:focus-visible .name{color:#fff}
+.bt{display:block;width:100%;height:auto}
+.logo{width:min(100%,640px);margin:8px 0 22px}
 .prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
 .cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
-@media(prefers-reduced-motion:reduce){.cur,.plug .ring{animation:none}}
-@media(max-width:600px){.screen,.prompt{font-size:13px}.bar span{margin-right:0}.ls .perm{display:none}.ls a{grid-template-columns:1fr}}
+/* menu rows: same look as Claude Swing's canvas menu */
+.rows{list-style:none;margin:10px 0 18px;padding:0}
+.row{display:inline-block;background:none;border:0;padding:2px 10px;margin:0 -10px;font-size:18px;text-align:left;cursor:pointer;color:#c9d1d9}
+.row .car{visibility:hidden;color:#d97757}
+.row.sel{color:#d97757;font-weight:700;text-shadow:0 0 8px #d9775788}
+.row.sel .car{visibility:visible}
+.row:focus-visible{outline:1px dashed #d9775799;outline-offset:2px}
+/* game select */
+.gwrap{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;margin:10px 0 8px}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:14px;width:min(100%,max(300px,calc(((100vh - 330px) / 2 - 46px) / .5625 * 2 + 14px)));margin:0 auto}
+.pg{width:44px;height:96px;font-size:22px;font-weight:700;border:1px solid #ffffff14;color:#3a3f47;background:repeating-linear-gradient(-45deg,#0a0b0d 0 6px,#121418 6px 12px);cursor:not-allowed}
+.pg[aria-disabled=false]{color:#d97757;border-color:#d97757;background:#d977571f;box-shadow:0 0 14px #d9775744;text-shadow:0 0 8px #d97757aa;cursor:pointer}
+.pg[aria-disabled=false]:hover,.pg[aria-disabled=false]:focus-visible{color:#fff;background:#d977573d;outline:none}
+.box{display:flex;flex-direction:column;padding:0;text-align:left;background:#0a0b0d;border:1px solid #ffffff1a;cursor:pointer;overflow:hidden}
+.box.locked{cursor:not-allowed}
+.box.sel,.box:focus-visible{border-color:#d97757;box-shadow:0 0 0 1px #d97757,0 0 18px #d9775744;outline:none}
+.art{position:relative;aspect-ratio:16/9;background:#0d0f12;overflow:hidden}
+.art canvas,.art .scene{position:absolute;inset:0;width:100%;height:100%;display:block}
+.ttl{position:absolute;left:50%;top:7%;transform:translateX(-50%);width:46%;padding:5px 8px 4px;background:#0d0f12d9;border:1px solid #ffffff14}
+.meta{display:flex;flex-wrap:wrap;gap:0 1ch;padding:6px 10px;font-size:13px}
+.meta .name{color:#5fd7d7;font-weight:700}
+.box.locked .meta .name{color:#8b949e}
+.box.deny{animation:shake .4s}
+.box.deny .beacon{animation-duration:.16s}
+@keyframes shake{20%{transform:translateX(-6px)}40%{transform:translateX(6px)}60%{transform:translateX(-4px)}80%{transform:translateX(3px)}}
+.deny{color:#ff5f5f;min-height:1.5em}
+/* under-construction scenes */
+.scene text{font-family:var(--mono)}
+.beacon{animation:beacon .9s steps(1) infinite;filter:drop-shadow(0 0 3px #e5c07b)}
+.beacon.b2{animation-delay:.45s}
+@keyframes beacon{50%{fill:#4a3a1a;filter:none}}
+.tape{transform-box:fill-box;transform-origin:center;animation:flutter 1.8s ease-in-out infinite alternate}
+@keyframes flutter{from{transform:rotate(-1.2deg)}to{transform:rotate(1.2deg)}}
+.hammer{transform-box:view-box;transform-origin:22px 63px;animation:tap 1s infinite}
+@keyframes tap{0%,35%{transform:rotate(-40deg)}55%{transform:rotate(0)}62%{transform:rotate(-6deg)}70%{transform:rotate(0)}100%{transform:rotate(-40deg)}}
+.spk{opacity:0;animation:spk 1s infinite}
+@keyframes spk{0%,54%{opacity:0}56%,64%{opacity:1}70%,100%{opacity:0}}
+.sway{transform-box:view-box;transform-origin:97px 20px;animation:sway 2.6s ease-in-out infinite alternate}
+@keyframes sway{from{transform:rotate(-7deg)}to{transform:rotate(7deg)}}
+/* settings placeholder */
+.conf{margin:10px 0 16px;font:inherit;color:#5c6370;white-space:pre-wrap}
+.conf b{color:#8b949e;font-weight:400}
+.hazard{margin:0 0 14px;height:24px;display:grid;place-items:center;background:repeating-linear-gradient(-45deg,#e5c07b 0 12px,#111 12px 24px)}
+.hazard span{background:#e5c07b;color:#111;font-weight:700;font-size:12px;padding:0 10px}
+
+/* corner buttons */
+.chrome{position:fixed;top:12px;right:12px;display:flex;gap:8px;z-index:3}
+.chrome button{font-weight:700;font-size:13px;color:#8b949e;background:#0d0f12cc;border:1px solid #ffffff22;padding:6px 10px;cursor:pointer}
+.chrome button:hover,.chrome button:focus-visible{color:#fff;border-color:#d97757;background:#d9775726;outline:none}
+#skip{display:none}
+body:is([data-state=off],[data-state=plugging],[data-state=powering]) #skip{display:inline-block}
+
+@media(prefers-reduced-motion:reduce){.cur,.plug .ring,.scene *{animation:none!important}.box.deny{animation:none;border-color:#ff5f5f}}
+@media(max-width:600px){.screen,.prompt{font-size:13px}.bar span{margin-right:0}.row{font-size:16px}.gwrap{gap:6px}.pg{width:30px;height:72px;font-size:16px}.meta{font-size:11px;padding:4px 6px}}
 </style>
-<noscript><style>.stage,.chrome{display:none}.menu{display:grid!important;opacity:1!important}body{overflow:auto}</style></noscript>
+<noscript><style>.stage>svg,.chrome{display:none}.tv{opacity:1!important;pointer-events:auto!important;background:var(--lit)}</style></noscript>
 </head>
-<body>
+<body data-state="off">
 
 <div class="stage" id="stage">
   <svg viewBox="360 40 740 770" preserveAspectRatio="xMidYMid meet" aria-labelledby="scene-title">
-    <title id="scene-title">A dark arcade cabinet in an empty room, its power cord unplugged from the wall socket</title>
+    <title id="scene-title">A dark 1980s arcade cabinet in an empty room, its power cord lying unplugged by the wall socket</title>
     <defs>
-      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="4" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
-      <radialGradient id="wallGlowGrad"><stop offset="0" stop-color="#d97757" stop-opacity=".28"/><stop offset="1" stop-color="#d97757" stop-opacity="0"/></radialGradient>
+      <filter id="glow" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="2.5" result="b"/><feMerge><feMergeNode in="b"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
+      <radialGradient id="wallGlowGrad"><stop offset="0" stop-color="#d97757" stop-opacity=".26"/><stop offset="1" stop-color="#d97757" stop-opacity="0"/></radialGradient>
       <radialGradient id="screenGrad"><stop offset="0" stop-color="#151b22"/><stop offset=".75" stop-color="#0a0c0f"/></radialGradient>
-      <linearGradient id="marqGrad" x1="0" x2="0" y1="0" y2="1"><stop offset="0" stop-color="#3a1f14"/><stop offset=".5" stop-color="#6b3320"/><stop offset="1" stop-color="#3a1f14"/></linearGradient>
       <pattern id="scan" width="4" height="3" patternUnits="userSpaceOnUse"><rect width="4" height="1" y="2" fill="#000" opacity=".35"/></pattern>
-      <clipPath id="glassClip"><rect x="490" y="198" width="220" height="184" rx="10"/></clipPath>
+      <pattern id="wood" width="24" height="48" patternUnits="userSpaceOnUse"><rect width="24" height="48" fill="#5a3a24"/><rect x="4" width="4" height="20" fill="#7a4e30"/><rect x="4" y="28" width="4" height="20" fill="#7a4e30"/><rect x="12" width="4" height="48" fill="#3e2817"/><rect x="20" y="8" width="4" height="16" fill="#7a4e30"/></pattern>
+      <clipPath id="glassClip"><rect x="492" y="192" width="216" height="192"/></clipPath>
     </defs>
 
     <!-- room -->
     <rect x="-3000" y="-3000" width="7200" height="3640" fill="#121418"/>
     <ellipse class="wall-glow" cx="600" cy="300" rx="430" ry="320" fill="url(#wallGlowGrad)"/>
-    <rect x="-3000" y="640" width="7200" height="3000" fill="#0b0c0e"/>
-    <rect x="-3000" y="628" width="7200" height="12" fill="#1a1d22"/>
-    <rect x="-3000" y="690" width="7200" height="1" fill="#ffffff07"/>
-    <rect x="-3000" y="760" width="7200" height="1" fill="#ffffff05"/>
-    <ellipse cx="600" cy="643" rx="200" ry="14" fill="#000" opacity=".55"/>
+    <g shape-rendering="crispEdges">
+      <rect x="-3000" y="640" width="7200" height="3000" fill="#0b0c0e"/>
+      <rect x="-3000" y="628" width="7200" height="12" fill="#1a1d22"/>
+      <rect x="-3000" y="688" width="7200" height="4" fill="#ffffff06"/>
+      <rect x="-3000" y="760" width="7200" height="4" fill="#ffffff04"/>
+      <rect x="420" y="640" width="360" height="8" fill="#000" opacity=".55"/>
+      <rect x="440" y="648" width="320" height="4" fill="#000" opacity=".35"/>
+      <!-- wall socket -->
+      <rect x="984" y="532" width="52" height="68" fill="#d9d4cb"/>
+      <rect x="984" y="596" width="52" height="4" fill="#a8a39a"/>
+      <rect x="1036" y="536" width="4" height="64" fill="#0008"/>
+      <rect x="996" y="548" width="8" height="16" fill="#2a2a2a"/>
+      <rect x="1016" y="548" width="8" height="16" fill="#2a2a2a"/>
+      <rect x="1006" y="576" width="8" height="8" fill="#2a2a2a"/>
+    </g>
 
-    <!-- wall socket -->
-    <rect x="984" y="534" width="52" height="64" rx="6" fill="#d9d4cb" stroke="#a8a39a"/>
-    <rect x="998" y="550" width="5" height="14" rx="1" fill="#2a2a2a"/>
-    <rect x="1017" y="550" width="5" height="14" rx="1" fill="#2a2a2a"/>
-    <circle cx="1010" cy="580" r="4" fill="#2a2a2a"/>
-
-    <!-- cabinet -->
-    <g id="cabinet">
-      <rect x="446" y="96" width="308" height="74" rx="4" fill="#101215" stroke="#2a2e35" stroke-width="2"/>
-      <text x="600" y="142" text-anchor="middle" font-size="26" font-weight="700" fill="#3b2b24">✻ CLAUDE ARCADE</text>
+    <!-- 80s pixel-art cabinet -->
+    <g id="cabinet" shape-rendering="crispEdges">
+      <rect x="456" y="84" width="288" height="4" fill="#0a0a0b"/>
+      <rect x="448" y="88" width="304" height="4" fill="#0a0a0b"/>
+      <rect x="448" y="92" width="24" height="548" fill="url(#wood)"/>
+      <rect x="728" y="92" width="24" height="548" fill="url(#wood)"/>
+      <rect x="448" y="92" width="4" height="548" fill="#0a0a0b"/>
+      <rect x="748" y="92" width="4" height="548" fill="#0a0a0b"/>
+      <rect x="468" y="92" width="4" height="548" fill="#2a1a10"/>
+      <rect x="728" y="92" width="4" height="548" fill="#2a1a10"/>
+      <!-- marquee -->
+      <rect x="472" y="92" width="256" height="80" fill="#0a0a0b"/>
+      <rect x="476" y="96" width="248" height="72" fill="#161012"/>
+      <g id="marqOff" fill="#3b2b24"></g>
       <g class="marq-lit">
-        <rect x="456" y="106" width="288" height="54" rx="2" fill="url(#marqGrad)"/>
-        <text x="600" y="142" text-anchor="middle" font-size="26" font-weight="700" fill="#ffd9c4" filter="url(#glow)">✻ CLAUDE ARCADE</text>
+        <rect x="476" y="96" width="248" height="72" fill="#4a2416"/>
+        <rect x="476" y="104" width="248" height="56" fill="#5c2c1a"/>
+        <rect x="476" y="116" width="248" height="32" fill="#6a321e"/>
+        <g id="marqOn" fill="#ffc9a8" filter="url(#glow)"></g>
       </g>
-      <rect x="452" y="170" width="296" height="470" fill="#17191d"/>
-      <rect x="452" y="170" width="10" height="470" fill="#d97757" opacity=".85"/>
-      <rect x="738" y="170" width="10" height="470" fill="#d97757" opacity=".85"/>
-      <!-- bezel + screen -->
-      <rect x="474" y="182" width="252" height="226" rx="6" fill="#0c0d10" stroke="#262a31" stroke-width="2"/>
-      <rect id="glass" x="490" y="198" width="220" height="184" rx="10" fill="#050607"/>
+      <rect x="472" y="172" width="256" height="8" fill="#0a0a0b"/>
+      <g id="grille"></g>
+      <!-- bezel + CRT -->
+      <rect x="472" y="180" width="256" height="232" fill="#0d0d0f"/>
+      <rect x="480" y="184" width="240" height="220" fill="#19191c"/>
+      <rect id="glass" x="492" y="192" width="216" height="192" fill="#050607"/>
       <g clip-path="url(#glassClip)">
-        <g class="lit">
-          <rect x="490" y="198" width="220" height="184" fill="url(#screenGrad)"/>
-          <text x="600" y="276" text-anchor="middle" font-size="20" font-weight="700" fill="#d97757" filter="url(#glow)">CLAUDE ARCADE</text>
-          <text class="blink" x="600" y="312" text-anchor="middle" font-size="12" fill="#e5c07b">insert coin</text>
-          <rect x="490" y="198" width="220" height="184" fill="url(#scan)"/>
-        </g>
-        <rect class="beam" x="490" y="198" width="220" height="184" fill="#eaf6ff"/>
-        <path d="M490 198 L610 198 L530 382 L490 382 Z" fill="#fff" opacity=".035"/>
+        <g class="lit-glass"><rect x="492" y="192" width="216" height="192" fill="url(#screenGrad)"/></g>
+        <rect class="beam" x="492" y="192" width="216" height="192" fill="#eaf6ff"/>
       </g>
-      <!-- control panel -->
-      <polygon points="452,418 748,418 770,468 430,468" fill="#202328" stroke="#2d3138" stroke-width="2"/>
-      <rect x="430" y="468" width="340" height="10" fill="#111316"/>
-      <ellipse cx="525" cy="442" rx="16" ry="5" fill="#0b0c0e"/>
-      <rect x="523" y="410" width="4" height="32" fill="#8b949e"/>
-      <circle cx="525" cy="406" r="11" fill="#d97757"/>
-      <circle cx="521" cy="402" r="3" fill="#fff" opacity=".35"/>
-      <ellipse cx="615" cy="447" rx="11" ry="6" fill="#0b0c0e"/><ellipse cx="615" cy="444" rx="11" ry="6" fill="#5fd7d7"/>
-      <ellipse cx="650" cy="443" rx="11" ry="6" fill="#0b0c0e"/><ellipse cx="650" cy="440" rx="11" ry="6" fill="#87d75f"/>
-      <ellipse cx="685" cy="447" rx="11" ry="6" fill="#0b0c0e"/><ellipse cx="685" cy="444" rx="11" ry="6" fill="#e5c07b"/>
-      <!-- coin door -->
-      <rect x="548" y="500" width="104" height="96" rx="3" fill="#121417" stroke="#2a2e35" stroke-width="2"/>
-      <rect x="566" y="518" width="18" height="26" rx="2" fill="#0a0b0d"/>
-      <rect x="616" y="518" width="18" height="26" rx="2" fill="#0a0b0d"/>
-      <g class="coin-lit" filter="url(#glow)">
-        <rect x="566" y="518" width="18" height="26" rx="2" fill="#ff5f5f"/>
-        <rect x="616" y="518" width="18" height="26" rx="2" fill="#ff5f5f"/>
-      </g>
-      <rect x="573" y="524" width="4" height="14" fill="#000" opacity=".6"/>
-      <rect x="623" y="524" width="4" height="14" fill="#000" opacity=".6"/>
-      <text x="575" y="562" text-anchor="middle" font-size="10" fill="#5c6370">25¢</text>
-      <text x="625" y="562" text-anchor="middle" font-size="10" fill="#5c6370">25¢</text>
-      <rect x="588" y="574" width="24" height="12" rx="2" fill="#0a0b0d"/>
-      <rect x="452" y="612" width="296" height="28" fill="#0f1013"/>
+      <g fill="#19191c"><rect x="492" y="192" width="8" height="4"/><rect x="492" y="196" width="4" height="4"/><rect x="700" y="192" width="8" height="4"/><rect x="704" y="196" width="4" height="4"/><rect x="492" y="380" width="8" height="4"/><rect x="492" y="376" width="4" height="4"/><rect x="700" y="380" width="8" height="4"/><rect x="704" y="376" width="4" height="4"/></g>
+      <text class="bz" x="600" y="400" text-anchor="middle" font-size="9" font-weight="700">PUSH [1P] START</text>
+      <!-- control panel (stepped) -->
+      <rect x="460" y="412" width="280" height="12" fill="#232026"/>
+      <rect x="452" y="424" width="296" height="12" fill="#29252c"/>
+      <rect x="444" y="436" width="312" height="12" fill="#2e2a31"/>
+      <rect x="436" y="448" width="328" height="12" fill="#332e36"/>
+      <rect x="436" y="460" width="328" height="8" fill="#d97757"/>
+      <rect x="444" y="468" width="312" height="4" fill="#050506"/>
+      <rect x="500" y="438" width="28" height="6" fill="#0a0a0b"/>
+      <rect x="512" y="418" width="4" height="22" fill="#8b949e"/>
+      <rect x="508" y="404" width="12" height="4" fill="#ff5f5f"/><rect x="504" y="408" width="20" height="8" fill="#ff5f5f"/><rect x="508" y="416" width="12" height="4" fill="#c94444"/><rect x="508" y="408" width="4" height="4" fill="#ffb0b0"/>
+      <rect x="592" y="428" width="12" height="4" fill="#5fd7d7"/><rect x="588" y="432" width="20" height="6" fill="#5fd7d7"/><rect x="592" y="438" width="12" height="4" fill="#3a9a9a"/>
+      <rect x="628" y="428" width="12" height="4" fill="#87d75f"/><rect x="624" y="432" width="20" height="6" fill="#87d75f"/><rect x="628" y="438" width="12" height="4" fill="#5a9a3a"/>
+      <rect x="664" y="428" width="12" height="4" fill="#e5c07b"/><rect x="660" y="432" width="20" height="6" fill="#e5c07b"/><rect x="664" y="438" width="12" height="4" fill="#a8884a"/>
+      <g font-size="8" fill="#8b949e" text-anchor="middle"><text x="478" y="457">[1P]</text><text x="598" y="456">[A]</text><text x="634" y="456">[B]</text><text x="670" y="456">[C]</text></g>
+      <!-- lower body, coin door, kick plate -->
+      <rect x="472" y="472" width="256" height="132" fill="#121214"/>
+      <rect x="552" y="488" width="96" height="100" fill="#2a2a2e"/>
+      <rect x="556" y="492" width="88" height="92" fill="#1b1b1f"/>
+      <rect x="568" y="500" width="20" height="28" fill="#0d0d0f"/><rect x="612" y="500" width="20" height="28" fill="#0d0d0f"/>
+      <rect x="576" y="504" width="4" height="20" fill="#3a1414"/><rect x="620" y="504" width="4" height="20" fill="#3a1414"/>
+      <g class="coin-lit" filter="url(#glow)"><rect x="576" y="504" width="4" height="20" fill="#ff5f5f"/><rect x="620" y="504" width="4" height="20" fill="#ff5f5f"/></g>
+      <g font-size="8" text-anchor="middle"><text x="578" y="542" fill="#8b949e">25¢</text><text x="622" y="542" fill="#8b949e">25¢</text>
+        <text x="600" y="560" fill="#4a4f57">[INSERT COIN]</text><text class="coin-lit" x="600" y="560" fill="#e5c07b">[INSERT COIN]</text></g>
+      <rect x="588" y="568" width="24" height="8" fill="#0d0d0f"/>
+      <rect x="472" y="604" width="256" height="36" fill="#0a0a0b"/>
+      <g id="vents"></g>
+      <rect id="screenBtn" class="screen-btn" x="492" y="192" width="216" height="192" fill="transparent" role="button" tabindex="-1" aria-label="Zoom into the screen"/>
     </g>
 
     <!-- power cord + plug (the plug is the button) -->
-    <path id="cord" fill="none" stroke="#3a3f47" stroke-width="5" stroke-linecap="round"/>
-    <g id="sparks" stroke="#ffd9a0" stroke-width="2" stroke-linecap="round"></g>
+    <path id="cord" fill="none" stroke="#3a3f47" stroke-width="6" stroke-linejoin="miter" shape-rendering="crispEdges"/>
+    <g id="sparks" stroke="#ffd9a0" stroke-width="3" stroke-linecap="square"></g>
     <g id="plug" class="plug" role="button" tabindex="0" aria-label="Plug in the arcade cabinet">
       <circle class="hit" r="46" fill="transparent"/>
       <circle class="ring" r="38" fill="none" stroke="#d97757" stroke-width="2" stroke-dasharray="4 6"/>
-      <g class="plug-body">
-        <rect class="prong" x="-9" y="-27" width="4" height="14" fill="#c9ced6"/>
-        <rect class="prong" x="5" y="-27" width="4" height="14" fill="#c9ced6"/>
-        <rect x="-17" y="-14" width="34" height="28" rx="6" fill="#e6e1d8" stroke="#a8a39a"/>
-        <rect x="-7" y="14" width="14" height="10" rx="2" fill="#cfc9bf"/>
+      <g class="plug-body" shape-rendering="crispEdges">
+        <rect class="prong" x="-10" y="-28" width="4" height="14" fill="#c9ced6"/>
+        <rect class="prong" x="6" y="-28" width="4" height="14" fill="#c9ced6"/>
+        <rect x="-16" y="-14" width="32" height="28" fill="#e6e1d8"/>
+        <rect x="-16" y="10" width="32" height="4" fill="#a8a39a"/>
+        <rect x="-6" y="14" width="12" height="10" fill="#cfc9bf"/>
       </g>
     </g>
-    <g id="hint" text-anchor="middle" font-size="17">
+    <g id="hintOff" class="hint" text-anchor="middle" font-size="17">
       <text x="900" y="772" fill="#8b949e"># cabinet unplugged</text>
       <text x="900" y="798" fill="#d97757" font-weight="700">&gt; click the plug to power on</text>
     </g>
+    <g id="hintOn" class="hint" text-anchor="middle" font-size="17">
+      <text x="640" y="740" fill="#d97757" font-weight="700">&gt; click the screen to play</text>
+      <text x="640" y="766" fill="#8b949e"># or pull the plug to power off</text>
+    </g>
   </svg>
+
+  <!-- the terminal shown on the CRT; zooming in makes it fill the viewport (same element throughout) -->
+  <div class="tv" id="tv">
+    <div class="tv-inner">
+      <div class="term">
+        <div class="bar"><i></i><i></i><i></i><span>claude@arcade: ~/games — zsh</span></div>
+        <main class="screen">
+          <section class="view" data-view="main">
+            <h1 class="sr">Claude Arcade</h1>
+            <div class="logo" id="logo"></div>
+            <p><span class="u">claude@arcade</span>:<span class="p">~</span>$ ./arcade --menu</p>
+            <ul class="rows">
+              <li><button class="row sel" type="button" data-act="start"><span class="car">&gt;</span> start</button></li>
+              <li><button class="row" type="button" data-act="settings"><span class="car">&gt;</span> settings</button></li>
+              <li><button class="row" type="button" data-act="exit"><span class="car">&gt;</span> exit</button></li>
+            </ul>
+            <p class="dim"># ↑↓ select · enter run · esc exit</p>
+            <noscript><p>javascript is off, so the menu can't run: <a href="claude-swing/index.html" style="color:#5fd7d7">./claude-swing</a></p></noscript>
+          </section>
+          <section class="view" data-view="games" hidden>
+            <p><span class="u">claude@arcade</span>:<span class="p">~</span>$ ls ~/games</p>
+            <div class="gwrap">
+              <button class="pg" type="button" id="prev" aria-label="Previous page" aria-disabled="true">◀</button>
+              <div class="grid" id="grid"></div>
+              <button class="pg" type="button" id="next" aria-label="Next page" aria-disabled="true">▶</button>
+            </div>
+            <p class="dim" id="pageinfo"></p>
+            <p class="deny" id="deny" aria-live="polite"></p>
+          </section>
+          <section class="view" data-view="settings" hidden>
+            <p><span class="u">claude@arcade</span>:<span class="p">~</span>$ nano ~/.arcaderc</p>
+<pre class="conf"># ~/.arcaderc
+<b>sound</b>          = on        # coming soon
+<b>crt_scanlines</b>  = on        # coming soon
+<b>difficulty</b>     = normal    # coming soon
+<b>controls</b>       = default   # coming soon</pre>
+            <div class="hazard"><span>UNDER CONSTRUCTION</span></div>
+            <p class="dim"># settings: under construction, nothing here is saved yet</p>
+            <ul class="rows"><li><button class="row sel" type="button" data-act="back"><span class="car">&gt;</span> back <span class="dim">[esc]</span></button></li></ul>
+          </section>
+        </main>
+        <div class="prompt"><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ <b id="count">1</b> <span id="countWord">game</span> installed<span class="cur"></span></div>
+      </div>
+    </div>
+  </div>
 </div>
 
 <div class="chrome">
@@ -186,40 +304,25 @@ p{margin:0 0 6px}
   <button id="mute" type="button" aria-pressed="false">[M] sound: on</button>
 </div>
 
-<div class="menu" id="menu" hidden>
-  <div class="term">
-    <div class="bar"><i></i><i></i><i></i><span>claude@arcade: ~/games — zsh</span></div>
-    <main class="screen">
-      <h1 class="sr">Claude Arcade</h1>
-      <svg class="logo" id="logo" aria-hidden="true"></svg>
-      <p><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ ls -l</p>
-      <p class="dim">total 1</p>
-      <ul class="ls">
-        <li><a href="claude-swing/index.html">
-          <span class="perm dim">drwxr-xr-x  claude</span>
-          <span class="name">claude-swing/</span>
-          <span>grapple over /dev/null: hold to hook, mash to climb, dodge the <span class="y">rm -rf</span> lasers</span>
-        </a></li>
-      </ul>
-      <p class="dim"># click a game, or tab to it and press enter, to run it</p>
-    </main>
-    <div class="prompt"><span class="u">claude@arcade</span>:<span class="p">~/games</span>$ <b>1</b> game installed<span class="cur"></span></div>
-  </div>
-</div>
-
 <script>
 {
 'use strict';
 const $ = id => document.getElementById(id);
-const stage = $('stage'), plug = $('plug'), cord = $('cord'), glass = $('glass'), sparks = $('sparks');
-const menu = $('menu'), skipBtn = $('skip'), muteBtn = $('mute');
+const stage = $('stage'), plug = $('plug'), cord = $('cord'), glass = $('glass'), screenBtn = $('screenBtn'), sparks = $('sparks'), tv = $('tv');
+const skipBtn = $('skip'), muteBtn = $('mute');
 const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
-const OFF = {x: 905, y: 700, a: 90}, ON = {x: 1010, y: 566, a: 0}, CORD0 = {x: 748, y: 626};
-let state = 'off'; // off -> plugging -> on -> zoom -> menu
+const OFF = {x: 905, y: 700, a: 90}, ON = {x: 1010, y: 560, a: 0}, CORD0 = {x: 740, y: 632};
+let state = 'off'; // off -> plugging -> powering -> zoomin -> zoomed -> zoomout -> on (zoomed out, powered) -> unplugging -> off
 let raf = 0;
 const timers = [];
 const later = (ms, f) => timers.push(setTimeout(f, ms));
 const clearTimers = () => { timers.forEach(clearTimeout); timers.length = 0; cancelAnimationFrame(raf); };
+function setState(s) {
+  state = s; document.body.dataset.state = s;
+  plug.setAttribute('aria-label', s === 'on' ? 'Unplug the arcade cabinet' : 'Plug in the arcade cabinet');
+  screenBtn.setAttribute('tabindex', s === 'on' ? '0' : '-1');
+  tv.inert = s !== 'zoomed';
+}
 
 // ---------- storage + sound ----------
 function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
@@ -242,25 +345,88 @@ const sfx = {
   thunk: () => tone(70, 0.3, 'sine', 0.09, 40),
   whine: () => tone(90, 1.0, 'sawtooth', 0.018, 420, 0.25),
   chime: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 'triangle', 0.05, 0, i * 0.09)),
+  powerdown: () => tone(420, 0.5, 'sawtooth', 0.03, 40),
+  select: () => tone(660, 0.03, 'square', 0.025),
+  pick: () => tone(880, 0.06, 'square', 0.035, 1320),
+  deny: () => { tone(200, 0.12, 'square', 0.05, 120); tone(150, 0.16, 'square', 0.05, 90, 0.13); },
 };
 function setMuteLabel() { muteBtn.textContent = `[M] sound: ${muted ? 'off' : 'on'}`; muteBtn.setAttribute('aria-pressed', String(muted)); }
-function toggleMute() { muted = !muted; save('claude-arcade-mute', muted); setMuteLabel(); if (!muted) { audio(); tone(660, 0.04, 'square', 0.03); } }
+function toggleMute() { muted = !muted; save('claude-arcade-mute', muted); setMuteLabel(); if (!muted) { audio(); sfx.select(); } }
 setMuteLabel();
 
-// ---------- plug + cord ----------
-// plug drawn around (0,0), cord leaves its tail at local (0,24); rotate that by a to find where the cord attaches
+// ---------- block letters (5x5 bitmaps, shared with Claude Swing) ----------
+const GLYPHS = {
+  C: [' ####', '#    ', '#    ', '#    ', ' ####'], L: ['#    ', '#    ', '#    ', '#    ', '#####'],
+  A: [' ### ', '#   #', '#####', '#   #', '#   #'], U: ['#   #', '#   #', '#   #', '#   #', ' ### '],
+  D: ['#### ', '#   #', '#   #', '#   #', '#### '], E: ['#####', '#    ', '#### ', '#    ', '#####'],
+  R: ['#### ', '#   #', '#### ', '#  # ', '#   #'], S: [' ####', '#    ', ' ### ', '    #', '#### '],
+  W: ['#   #', '#   #', '# # #', '## ##', '#   #'], I: ['#####', '  #  ', '  #  ', '  #  ', '#####'],
+  N: ['#   #', '##  #', '# # #', '#  ##', '#   #'], G: [' ####', '#    ', '#  ##', '#   #', ' ####'],
+  O: [' ### ', '#   #', '#   #', '#   #', ' ### '], B: ['#### ', '#   #', '#### ', '#   #', '#### '],
+  F: ['#####', '#    ', '#### ', '#    ', '#    '], H: ['#   #', '#   #', '#####', '#   #', '#   #'],
+  J: ['  ###', '    #', '    #', '#   #', ' ### '], K: ['#   #', '#  # ', '###  ', '#  # ', '#   #'],
+  M: ['#   #', '## ##', '# # #', '#   #', '#   #'], P: ['#### ', '#   #', '#### ', '#    ', '#    '],
+  Q: [' ### ', '#   #', '# # #', '#  # ', ' ## #'], T: ['#####', '  #  ', '  #  ', '  #  ', '  #  '],
+  V: ['#   #', '#   #', '#   #', ' # # ', '  #  '], X: ['#   #', ' # # ', '  #  ', ' # # ', '#   #'],
+  Y: ['#   #', ' # # ', '  #  ', '  #  ', '  #  '], Z: ['#####', '   # ', '  #  ', ' #   ', '#####'],
+};
+const cols = word => [...word].reduce((n, L) => n + (L === ' ' ? 3 : 6), 0) - 1;
+function blockRects(word, x0, y0, b, size) {
+  let cx = 0, s = '';
+  for (const L of word) {
+    if (L === ' ') { cx += 3; continue; }
+    (GLYPHS[L] || []).forEach((row, y) => [...row].forEach((c, x) => {
+      if (c === '#') s += `<rect x="${(x0 + (cx + x) * b).toFixed(2)}" y="${(y0 + y * b).toFixed(2)}" width="${size}" height="${size}"/>`;
+    }));
+    cx += 6;
+  }
+  return s;
+}
+const blockSVG = word => `<svg class="bt" viewBox="0 0 ${cols(word) + 0.3} 5.3" aria-hidden="true"><g fill="#7a3b26" transform="translate(.3 .3)">${blockRects(word, 0, 0, 1, 0.9)}</g><g fill="#d97757">${blockRects(word, 0, 0, 1, 0.9)}</g></svg>`;
+
+// ---------- cabinet details ----------
+{
+  const marq = blockRects('CLAUDE', 502, 101, 5.6, 5) + blockRects('ARCADE', 502, 135, 5.6, 5);
+  $('marqOff').innerHTML = marq; $('marqOn').innerHTML = marq;
+  let g = '', v = '';
+  for (let x = 516; x <= 676; x += 12) g += `<rect x="${x}" y="175" width="8" height="2" fill="#26262a"/>`;
+  for (const y of [612, 620, 628]) v += `<rect x="496" y="${y}" width="208" height="3" fill="#1d1d21"/>`;
+  $('grille').innerHTML = g; $('vents').innerHTML = v;
+  $('logo').innerHTML = blockSVG('CLAUDE ARCADE');
+}
+
+// ---------- plug + stepped cord ----------
+// plug drawn around (0,0), the cord leaves its tail at local (0,24); the cord is a bezier snapped to a 4-unit pixel grid
 function setPlug(x, y, a) {
   plug.setAttribute('transform', `translate(${x} ${y}) rotate(${a})`);
   const r = a * Math.PI / 180, dx = -Math.sin(r), dy = Math.cos(r), tx = x + 24 * dx, ty = y + 24 * dy;
-  cord.setAttribute('d', `M${CORD0.x} ${CORD0.y} C ${CORD0.x + 70} ${CORD0.y + 70}, ${tx + dx * 70} ${ty + dy * 70}, ${tx} ${ty}`);
+  const p0 = CORD0, c1 = {x: p0.x + 70, y: p0.y + 70}, c2 = {x: tx + dx * 70, y: ty + dy * 70};
+  const snap = v => Math.round(v / 4) * 4;
+  let px = snap(p0.x), py = snap(p0.y), d = `M${px} ${py}`;
+  for (let i = 1; i <= 30; i++) {
+    const t = i / 30, u = 1 - t;
+    const sx = snap(u * u * u * p0.x + 3 * u * u * t * c1.x + 3 * u * t * t * c2.x + t * t * t * tx);
+    const sy = snap(u * u * u * p0.y + 3 * u * u * t * c1.y + 3 * u * t * t * c2.y + t * t * t * ty);
+    if (sx !== px) d += ` H${sx}`;
+    if (sy !== py) d += ` V${sy}`;
+    px = sx; py = sy;
+  }
+  cord.setAttribute('d', d);
 }
 setPlug(OFF.x, OFF.y, OFF.a);
-
+function tweenPlug(A, B, D, lift, done) {
+  const t0 = performance.now(), ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+  raf = requestAnimationFrame(function tick(now) {
+    const t = Math.min(1, (now - t0) / D), e = ease(t);
+    setPlug(A.x + (B.x - A.x) * e, A.y + (B.y - A.y) * e - Math.sin(Math.PI * t) * lift, A.a + (B.a - A.a) * e);
+    if (t < 1) raf = requestAnimationFrame(tick); else done();
+  });
+}
 function burstSparks() {
   const lines = [];
   for (let i = 0; i < 9; i++) {
-    const a = Math.random() * Math.PI * 2, len = 14 + Math.random() * 18, l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-    sparks.appendChild(l); lines.push({l, a, len});
+    const l = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    sparks.appendChild(l); lines.push({l, a: Math.random() * Math.PI * 2, len: 14 + Math.random() * 18});
   }
   const t0 = performance.now();
   (function tick(now) {
@@ -275,96 +441,282 @@ function burstSparks() {
   })(t0);
 }
 
+// ---------- camera: T maps the stage so #glass covers the viewport; #tv carries T's inverse ----------
+function computeT() {
+  const r = glass.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
+  const s = Math.max(vw / r.width, vh / r.height) * 1.06;
+  return {s, tx: vw / 2 - s * (r.left + r.width / 2), ty: vh / 2 - s * (r.top + r.height / 2)};
+}
+const tCSS = T => `translate(${T.tx}px, ${T.ty}px) scale(${T.s})`;
+// computeT must run while the stage is untransformed, so callers that move the stage pass T in
+function placeTv(T = computeT()) { tv.style.transform = `translate(${-T.tx / T.s}px, ${-T.ty / T.s}px) scale(${1 / T.s})`; return T; }
+addEventListener('resize', () => { if (!['zoomin', 'zoomed', 'zoomout'].includes(state)) placeTv(); });
+
 // ---------- sequence ----------
 function plugIn() {
   if (state !== 'off') return;
-  state = 'plugging'; audio();
-  if (reduced) {
-    setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant'); sfx.clack(); sfx.chime();
-    later(500, () => showMenu(false));
-    return;
-  }
-  stage.classList.add('plugging');
-  const t0 = performance.now(), D = 380;
-  const ease = t => t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
-  raf = requestAnimationFrame(function tick(now) {
-    const t = Math.min(1, (now - t0) / D), e = ease(t);
-    setPlug(OFF.x + (ON.x - OFF.x) * e, OFF.y + (ON.y - OFF.y) * e - Math.sin(Math.PI * t) * 40, OFF.a + (ON.a - OFF.a) * e);
-    if (t < 1) raf = requestAnimationFrame(tick);
-    else { sfx.clack(); burstSparks(); powerOn(); }
-  });
+  setState('plugging'); audio(); stage.classList.remove('powerdown'); placeTv(); view.sel = 0; showView('main', true);
+  if (reduced) { setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant'); sfx.clack(); sfx.chime(); setState('powering'); later(400, zoomIn); return; }
+  tweenPlug(OFF, ON, 380, 40, () => { sfx.clack(); burstSparks(); powerOn(); });
 }
 function powerOn() {
-  state = 'on';
+  setState('powering');
   stage.classList.add('on'); sfx.thunk(); sfx.whine();
   later(1050, sfx.chime);
-  later(1700, zoom);
+  later(1900, zoomIn);
 }
-function zoom() {
-  state = 'zoom';
-  const r = glass.getBoundingClientRect(), vw = innerWidth, vh = innerHeight;
-  const s = Math.max(vw / r.width, vh / r.height) * 1.06;
-  const tx = vw / 2 - s * (r.left + r.width / 2), ty = vh / 2 - s * (r.top + r.height / 2);
-  stage.classList.add('zooming');
-  stage.style.transform = `translate(${tx}px, ${ty}px) scale(${s})`;
-  later(1450, () => showMenu(false));
+function zoomIn() {
+  if (state !== 'powering' && state !== 'on') return;
+  clearTimers(); setState('zoomin');
+  if (reduced) { finishZoomIn(); return; }
+  const T = placeTv();
+  stage.classList.add('zooming'); stage.style.transform = tCSS(T);
+  later(1450, finishZoomIn);
 }
-function showMenu(instant) {
-  if (state === 'menu') return;
-  clearTimers(); state = 'menu';
-  skipBtn.hidden = true;
-  menu.hidden = false;
-  const done = () => { stage.hidden = true; const a = menu.querySelector('.ls a'); if (a) a.focus({preventScroll: true}); };
-  if (instant) { menu.style.transition = 'none'; menu.classList.add('show'); done(); return; }
-  requestAnimationFrame(() => { menu.classList.add('show'); later(360, done); });
+function finishZoomIn() {
+  clearTimers();
+  // drop both transforms at once: the terminal is already full-screen, so nothing visibly changes, but it renders crisp
+  stage.classList.remove('zooming'); stage.style.transform = ''; tv.style.transform = '';
+  stage.classList.add('zoomed'); setState('zoomed');
+  focusView();
+  if (view.name === 'games') startPreviews();
+}
+function zoomOut() {
+  if (state !== 'zoomed') return;
+  setState('zoomout'); showView('main', true);
+  const T = computeT();
+  stage.classList.remove('zoomed');
+  placeTv(T); stage.style.transform = tCSS(T);
+  const done = () => { stage.classList.remove('zooming'); stage.style.transform = ''; setState('on'); screenBtn.focus({preventScroll: true}); };
+  if (reduced) { done(); return; }
+  void stage.offsetWidth; // commit the zoomed-in transform before transitioning back out
+  stage.classList.add('zooming'); stage.style.transform = '';
+  later(1450, done);
+}
+function unplug() {
+  if (state !== 'on') return;
+  clearTimers(); setState('unplugging');
+  stage.classList.remove('on', 'instant'); stage.classList.add('powerdown'); sfx.powerdown();
+  if (reduced) { setPlug(OFF.x, OFF.y, OFF.a); stage.classList.remove('powerdown'); setState('off'); return; }
+  tweenPlug(ON, OFF, 420, 30, () => { setState('off'); later(300, () => stage.classList.remove('powerdown')); });
 }
 function skip() {
-  if (state === 'menu') return;
-  clearTimers();
-  setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant');
-  showMenu(false);
+  if (state === 'off' || state === 'plugging' || state === 'powering') {
+    clearTimers(); if (navigator.userActivation && navigator.userActivation.isActive) audio();
+    stage.classList.remove('powerdown');
+    setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant'); showView('main', true); finishZoomIn();
+  } else if (state === 'on') zoomIn();
 }
 
-// ---------- menu logo: 5x5 block letters (same bitmaps as Claude Swing's GLYPHS, plus R) ----------
-(function drawLogo() {
-  const G = {
-    C: [' ####', '#    ', '#    ', '#    ', ' ####'], L: ['#    ', '#    ', '#    ', '#    ', '#####'],
-    A: [' ### ', '#   #', '#####', '#   #', '#   #'], U: ['#   #', '#   #', '#   #', '#   #', ' ### '],
-    D: ['#### ', '#   #', '#   #', '#   #', '#### '], E: ['#####', '#    ', '#### ', '#    ', '#####'],
-    R: ['#### ', '#   #', '#### ', '#  # ', '#   #'],
-  };
-  let cx = 0, shadow = '', face = '';
-  for (const L of 'CLAUDE ARCADE') {
-    if (L === ' ') { cx += 3; continue; }
-    G[L].forEach((row, y) => [...row].forEach((c, x) => {
-      if (c !== '#') return;
-      shadow += `<rect x="${cx + x + 0.3}" y="${y + 0.3}" width=".9" height=".9"/>`;
-      face += `<rect x="${cx + x}" y="${y}" width=".9" height=".9"/>`;
-    }));
-    cx += 6;
+// ---------- menu views (inside the terminal) ----------
+const view = {name: 'main', sel: 0, gsel: 0, page: 0};
+const sections = {};
+document.querySelectorAll('.view').forEach(s => { sections[s.dataset.view] = s; });
+const mainRows = [...sections.main.querySelectorAll('.row')];
+function showView(name, nofocus) {
+  view.name = name;
+  for (const k in sections) sections[k].hidden = k !== name;
+  if (name === 'main') setRowSel(view.sel);
+  if (name === 'games') { renderGames(); startPreviews(); }
+  $('deny').textContent = '';
+  if (!nofocus && state === 'zoomed') focusView();
+}
+function focusView() {
+  const el = view.name === 'main' ? mainRows[view.sel] : view.name === 'games' ? boxes()[view.gsel] : sections.settings.querySelector('.row');
+  if (el) el.focus({preventScroll: true});
+}
+function setRowSel(i) { view.sel = i; mainRows.forEach((r, j) => r.classList.toggle('sel', j === i)); }
+mainRows.forEach((r, i) => {
+  r.addEventListener('mouseenter', () => { if (view.sel !== i) { setRowSel(i); sfx.select(); } });
+  r.addEventListener('focus', () => setRowSel(i));
+  r.addEventListener('click', () => activate(r.dataset.act));
+});
+sections.settings.querySelector('.row').addEventListener('click', () => back());
+function activate(act) {
+  if (act === 'start') { sfx.pick(); view.gsel = 0; view.page = 0; showView('games'); }
+  else if (act === 'settings') { sfx.pick(); showView('settings'); }
+  else if (act === 'exit') { sfx.select(); zoomOut(); }
+}
+function back() { sfx.select(); if (view.name === 'main') zoomOut(); else showView('main'); }
+
+// ---------- game select ----------
+// To add a game: append it here. Pages hold 4 slots; the last page is padded with under-construction slots.
+const GAMES = [
+  {id: 'claude-swing', title: 'SWING', href: 'claude-swing/index.html', blurb: 'grapple over /dev/null', preview: drawSwing},
+];
+$('count').textContent = GAMES.length; $('countWord').textContent = GAMES.length === 1 ? 'game' : 'games';
+const grid = $('grid'), prevBtn = $('prev'), nextBtn = $('next');
+const slotCount = () => Math.max(4, Math.ceil(GAMES.length / 4) * 4), pageCount = () => slotCount() / 4;
+function slotInfo(k) {
+  if (k < GAMES.length) return {game: GAMES[k]};
+  return {name: `slot-${String(k + 1).padStart(2, '0')}`, scene: (k - GAMES.length) % 3};
+}
+const boxes = () => [...grid.children];
+function renderGames() {
+  grid.replaceChildren();
+  for (let j = 0; j < 4; j++) {
+    const k = view.page * 4 + j, info = slotInfo(k), b = document.createElement('button');
+    b.type = 'button';
+    if (info.game) {
+      b.className = 'box game';
+      b.innerHTML = `<div class="art"><canvas class="pv"></canvas><div class="ttl">${blockSVG(info.game.title)}</div></div><div class="meta"><span class="name">${info.game.id}/</span><span>${info.game.blurb}</span></div>`;
+      b.setAttribute('aria-label', `${info.game.id}: ${info.game.blurb}`);
+    } else {
+      b.className = 'box locked';
+      b.innerHTML = `<div class="art">${SCENES[info.scene](k)}<div class="ttl">${blockSVG('SOON')}</div></div><div class="meta"><span class="name">${info.name}/</span><span class="dim"># under construction</span></div>`;
+      b.setAttribute('aria-label', `${info.name}: under construction`);
+    }
+    b.addEventListener('click', () => openSlot(k));
+    b.addEventListener('mouseenter', () => { if (view.gsel !== j) { setGSel(j); sfx.select(); } });
+    b.addEventListener('focus', () => setGSel(j));
+    grid.appendChild(b);
   }
-  const logo = $('logo');
-  logo.setAttribute('viewBox', `0 0 ${cx - 0.8} 5.4`);
-  logo.innerHTML = `<g fill="#7a3b26">${shadow}</g><g fill="#d97757">${face}</g>`;
-})();
+  setGSel(Math.min(view.gsel, 3));
+  const np = pageCount();
+  $('pageinfo').textContent = `page ${view.page + 1}/${np} · arrows select · enter run · esc back`;
+  prevBtn.setAttribute('aria-disabled', String(view.page <= 0));
+  nextBtn.setAttribute('aria-disabled', String(view.page >= np - 1));
+}
+function setGSel(j) { view.gsel = j; boxes().forEach((b, i) => b.classList.toggle('sel', i === j)); }
+function turnPage(d, col) {
+  const p = view.page + d;
+  if (p < 0 || p >= pageCount()) return false;
+  view.page = p;
+  if (col !== undefined) view.gsel = (view.gsel >> 1) * 2 + col;
+  renderGames(); $('deny').textContent = ''; sfx.select(); startPreviews();
+  return true;
+}
+function moveSel(dx, dy) {
+  let col = view.gsel % 2, row = view.gsel >> 1;
+  if (dx < 0 && col === 0) { if (turnPage(-1, 1)) focusView(); return; }
+  if (dx > 0 && col === 1) { if (turnPage(1, 0)) focusView(); return; }
+  col = Math.max(0, Math.min(1, col + dx)); row = Math.max(0, Math.min(1, row + dy));
+  const n = row * 2 + col;
+  if (n !== view.gsel) { setGSel(n); sfx.select(); }
+  boxes()[view.gsel].focus({preventScroll: true});
+}
+prevBtn.addEventListener('click', () => turnPage(-1));
+nextBtn.addEventListener('click', () => turnPage(1));
+function openSlot(k) {
+  const info = slotInfo(k);
+  if (info.game) { sfx.pick(); location.href = info.game.href; return; }
+  const b = boxes()[k % 4];
+  b.classList.remove('deny'); void b.offsetWidth; b.classList.add('deny');
+  $('deny').textContent = `bash: ./${info.name}: Permission denied (under construction)`;
+  sfx.deny();
+}
+
+// previews: Claude Swing attract loop on a canvas; the progress bar in the crane scene
+const FONT = '"JetBrains Mono",ui-monospace,Consolas,monospace';
+function drawSwing(ctx, w, h, t) {
+  ctx.fillStyle = '#0d0f12'; ctx.fillRect(0, 0, w, h);
+  const L = h * 0.42, D = L * 1.732, ay = h * 0.2, P = 1.15, ph = t / P, i = Math.floor(ph), u = ph - i;
+  const th = -(Math.PI / 3) * Math.cos(Math.PI * u); // swing from -60deg to +60deg; hand-off to the next node is seamless
+  const px = i * D + L * Math.sin(th), py = ay + L * Math.cos(th), cam = i * D + D * u - w * 0.42;
+  const gs = Math.max(8, Math.round(h / 14));
+  ctx.fillStyle = '#ffffff10';
+  for (let gx = -((cam * 0.5) % gs); gx < w; gx += gs) for (let gy = gs / 2; gy < h; gy += gs) ctx.fillRect(gx, gy, 1.5, 1.5);
+  ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  ctx.font = `700 ${Math.round(h * 0.09)}px ${FONT}`;
+  for (let k = Math.floor(cam / D) - 1; k * D - cam < w + D; k++) { ctx.fillStyle = k === i ? '#d97757' : '#5fd7d7'; ctx.fillText('[o]', k * D - cam, ay); }
+  const ax = i * D - cam, dx = px - cam - ax, dy = py - ay, d = Math.hypot(dx, dy), step = Math.max(5, h / 28);
+  ctx.fillStyle = '#e6c9a8';
+  for (let s = step * 2; s < d - step; s += step) ctx.fillRect(ax + dx * s / d - 1, ay + dy * s / d - 1, 2.5, 2.5);
+  ctx.font = `${Math.round(h * 0.09)}px ${FONT}`; ctx.fillStyle = '#ff5f5f66';
+  ctx.fillText((Math.floor(t * 4) % 2 ? '~^' : '^~').repeat(Math.ceil(w / (h * 0.1)) + 2), w / 2, h - h * 0.07);
+  ctx.save(); ctx.translate(px - cam, py); ctx.rotate(t * 3);
+  ctx.font = `${Math.round(h * 0.17)}px ${FONT}`; ctx.fillStyle = '#d97757'; ctx.shadowColor = '#d97757'; ctx.shadowBlur = 10;
+  ctx.fillText('✻', 0, 0); ctx.restore();
+}
+function drawBlank(ctx, w, h) { ctx.fillStyle = '#0d0f12'; ctx.fillRect(0, 0, w, h); }
+function progText(t) { const c = t % 7, pct = c < 5 ? Math.floor(c / 5 * 99) : 99; return `[${'#'.repeat(Math.floor(pct / 10)).padEnd(10, '-')}] ${pct}%`; }
+let pvRaf = 0;
+function startPreviews() { if (!pvRaf) pvRaf = requestAnimationFrame(previewFrame); }
+function previewFrame(now) {
+  pvRaf = 0;
+  if (view.name !== 'games' || state !== 'zoomed') return;
+  const t = reduced ? 2.2 : now / 1000, dpr = Math.min(devicePixelRatio || 1, 2);
+  boxes().forEach((b, j) => {
+    const c = b.querySelector('canvas');
+    if (c) {
+      const w = Math.round(c.clientWidth * dpr), h = Math.round(c.clientHeight * dpr);
+      if (c.width !== w || c.height !== h) { c.width = w; c.height = h; }
+      (slotInfo(view.page * 4 + j).game.preview || drawBlank)(c.getContext('2d'), w, h, t);
+    }
+    const pr = b.querySelector('.prog'); if (pr) pr.textContent = progText(t);
+  });
+  if (!reduced) pvRaf = requestAnimationFrame(previewFrame);
+}
+
+// under-construction scenes: pixel-art SVG, 160x90, ids suffixed with the slot number
+const GROUND = '<rect y="74" width="160" height="16" fill="#17191d"/><rect y="74" width="160" height="2" fill="#2a2e35"/>';
+const scene = (k, defs, body) => `<svg class="scene" viewBox="0 0 160 90" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges" aria-hidden="true"><defs>${defs}</defs><rect width="160" height="90" fill="#0d0f12"/>${GROUND}${body}</svg>`;
+const barricade = (k, x, b2) => `<rect x="${x + 6}" y="46" width="4" height="28" fill="#8b949e"/><rect x="${x + 38}" y="46" width="4" height="28" fill="#8b949e"/><rect x="${x}" y="46" width="48" height="9" fill="url(#st${k})"/><rect x="${x}" y="60" width="48" height="6" fill="url(#st${k})"/><rect class="beacon${b2 ? ' b2' : ''}" x="${x + 20}" y="38" width="8" height="8" fill="#e5c07b"/>`;
+const SCENES = [
+  // barricades, a traffic cone and hazard tape
+  k => scene(k,
+    `<pattern id="st${k}" width="8" height="8" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="4" height="8" fill="#d97757"/><rect x="4" width="4" height="8" fill="#e6e1d8"/></pattern><pattern id="tp${k}" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="5" height="10" fill="#e5c07b"/><rect x="5" width="5" height="10" fill="#111"/></pattern>`,
+    barricade(k, 10, false) + barricade(k, 102, true) +
+    `<rect x="80" y="48" width="4" height="4" fill="#d97757"/><rect x="78" y="52" width="8" height="4" fill="#d97757"/><rect x="78" y="56" width="8" height="4" fill="#e6e1d8"/><rect x="76" y="60" width="12" height="4" fill="#d97757"/><rect x="76" y="64" width="12" height="4" fill="#e6e1d8"/><rect x="74" y="68" width="16" height="4" fill="#d97757"/><rect x="70" y="72" width="24" height="3" fill="#b85a3e"/>` +
+    `<g transform="rotate(-12 80 34)"><g class="tape"><rect x="-20" y="28" width="200" height="12" fill="url(#tp${k})"/><rect x="38" y="30" width="84" height="8" fill="#e5c07b"/><text x="80" y="36.5" text-anchor="middle" font-size="6.5" font-weight="700" fill="#111">UNDER CONSTRUCTION</text></g></g>`),
+  // fence with a KEEP OUT sign, a toolbox and a hammer at work
+  k => scene(k,
+    `<pattern id="mesh${k}" width="8" height="8" patternUnits="userSpaceOnUse"><path d="M0 0L8 8M8 0L0 8" stroke="#5c6370" stroke-width="1" shape-rendering="auto"/></pattern>`,
+    `<rect y="34" width="160" height="40" fill="url(#mesh${k})" opacity=".85"/><rect y="32" width="160" height="3" fill="#8b949e"/>` +
+    [4, 54, 104, 152].map(x => `<rect x="${x}" y="30" width="4" height="44" fill="#8b949e"/>`).join('') +
+    `<rect x="58" y="40" width="44" height="18" fill="#e6e1d8"/><rect x="58" y="40" width="44" height="3" fill="#ff5f5f"/><rect x="58" y="55" width="44" height="3" fill="#ff5f5f"/><text x="80" y="52" text-anchor="middle" font-size="6.5" font-weight="700" fill="#b83b3b">KEEP OUT</text>` +
+    `<rect x="119" y="52" width="16" height="3" fill="#222"/><rect x="110" y="56" width="34" height="4" fill="#b83b3b"/><rect x="108" y="60" width="38" height="14" fill="#ff5f5f"/><rect x="125" y="64" width="4" height="4" fill="#e5c07b"/><rect x="136" y="44" width="3" height="16" fill="#c9ced6"/><rect x="133" y="41" width="9" height="4" fill="#c9ced6"/>` +
+    `<rect x="49" y="67" width="2" height="7" fill="#c9ced6"/><g class="hammer"><rect x="22" y="62" width="26" height="3" fill="#8a5a34"/><rect x="44" y="56" width="7" height="13" fill="#8b949e"/></g>` +
+    `<g class="spk" fill="#ffd9a0"><rect x="54" y="62" width="2" height="2"/><rect x="56" y="67" width="2" height="2"/><rect x="44" y="61" width="2" height="2"/></g>`),
+  // tower crane with a swinging load, a brick pile and a progress bar that never finishes
+  k => scene(k,
+    `<pattern id="lat${k}" width="8" height="8" patternUnits="userSpaceOnUse"><rect width="8" height="8" fill="#e5c07b"/><path d="M1 1L7 7M7 1L1 7" stroke="#0d0f12" stroke-width="1.5" shape-rendering="auto"/></pattern>`,
+    `<rect x="12" y="10" width="8" height="64" fill="url(#lat${k})"/><rect x="12" y="10" width="128" height="6" fill="url(#lat${k})"/><rect x="2" y="10" width="10" height="6" fill="#e5c07b"/><rect x="0" y="16" width="10" height="8" fill="#5c6370"/><rect x="20" y="16" width="10" height="8" fill="#d97757"/><rect x="92" y="16" width="10" height="4" fill="#8b949e"/>` +
+    `<g class="sway"><rect x="96" y="20" width="1" height="28" fill="#c9ced6"/><rect x="94" y="48" width="6" height="3" fill="#8b949e"/><rect x="86" y="51" width="22" height="12" fill="#d97757"/><rect x="88" y="53" width="18" height="2" fill="#ffb38a"/></g>` +
+    [[112, 69], [123, 69], [134, 69], [145, 69], [117, 64], [128, 64], [139, 64], [122, 59], [133, 59]].map(([x, y]) => `<rect x="${x}" y="${y}" width="10" height="4" fill="#9a4a2c"/>`).join('') +
+    `<text class="prog" x="80" y="85" text-anchor="middle" font-size="7" fill="#87d75f">[----------] 0%</text>`),
+];
 
 // ---------- input ----------
-plug.addEventListener('click', plugIn);
-plug.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); plugIn(); } });
+function plugAction() { if (state === 'off') plugIn(); else if (state === 'on') unplug(); }
+plug.addEventListener('click', plugAction);
+plug.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); plugAction(); } });
+screenBtn.addEventListener('click', () => { if (state === 'on') zoomIn(); });
+screenBtn.addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); if (state === 'on') zoomIn(); } });
 skipBtn.addEventListener('click', skip);
 muteBtn.addEventListener('click', toggleMute);
 addEventListener('keydown', e => {
-  if (e.key === 'Escape') { skip(); return; }
-  if ((e.key === 'm' || e.key === 'M') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleMute(); return; }
-  // Enter/Space with nothing focused: plug in from the start, or skip once it's running
-  if ((e.key === 'Enter' || e.key === ' ') && state !== 'menu' && (e.target === document.body || e.target === document.documentElement)) {
+  const k = e.key;
+  if ((k === 'm' || k === 'M') && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) { toggleMute(); return; }
+  if (state === 'zoomed') { viewKey(e); return; }
+  if (k === 'Escape') { skip(); return; }
+  // Enter/Space with nothing focused: plug in from the start, otherwise skip ahead
+  if ((k === 'Enter' || k === ' ') && (e.target === document.body || e.target === document.documentElement)) {
     e.preventDefault();
     if (state === 'off') plugIn(); else skip();
   }
 });
+function viewKey(e) {
+  const k = e.key, onButton = e.target.closest && e.target.closest('button');
+  if (k === 'Escape') { e.preventDefault(); back(); return; }
+  // Enter on a focused button: click it here (preventDefault stops the native click from firing twice).
+  // Space on a focused button is left to the browser, which clicks on keyup.
+  if (k === 'Enter' && onButton && !e.repeat) { e.preventDefault(); onButton.click(); return; }
+  const activateKey = (k === 'Enter' || k === ' ') && !onButton;
+  if (view.name === 'main') {
+    const d = (k === 'ArrowUp' || k === 'w' || k === 'W') ? -1 : (k === 'ArrowDown' || k === 's' || k === 'S') ? 1 : 0;
+    if (d) { e.preventDefault(); setRowSel((view.sel + d + 3) % 3); mainRows[view.sel].focus({preventScroll: true}); sfx.select(); }
+    else if (activateKey) { e.preventDefault(); activate(mainRows[view.sel].dataset.act); }
+  } else if (view.name === 'games') {
+    const dir = {ArrowLeft: [-1, 0], a: [-1, 0], A: [-1, 0], ArrowRight: [1, 0], d: [1, 0], D: [1, 0], ArrowUp: [0, -1], w: [0, -1], W: [0, -1], ArrowDown: [0, 1], s: [0, 1], S: [0, 1]}[k];
+    if (dir) { e.preventDefault(); moveSel(dir[0], dir[1]); }
+    else if (activateKey) { e.preventDefault(); openSlot(view.page * 4 + view.gsel); }
+  } else if (activateKey) { e.preventDefault(); back(); }
+}
 
-// index.html#menu skips the intro (for "back to arcade" links from games)
-if (location.hash === '#menu') { setPlug(ON.x, ON.y, ON.a); stage.classList.add('on', 'instant'); showMenu(true); }
+setState('off');
+// index.html#menu starts zoomed in (for "back to arcade" links from games)
+if (location.hash === '#menu') skip();
 }
 </script>
 </body>
