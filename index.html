@@ -838,7 +838,11 @@ function drawHop(ctx, w, h, t) {
     const sy = fy - fh - (c - 0.5) / 0.35 * (fy - fh - ky);
     ctx.font = `700 ${Math.round(h * 0.07)}px ${FONT}`; ctx.fillStyle = '#e5c07b'; ctx.fillText('{ }', kx, sy);
   }
-  if (c < 0.85 || c > 2) PV_BMP.k.forEach((row, r) => [...row].forEach((ch, k) => { if (ch === '#') { ctx.fillStyle = '#d0d7de'; ctx.fillRect(kx - 4 * kc + k * kc, ky - 4 * kc + r * kc, kc, kc); } }));
+  if (c < 0.85 || c > 2) { // the knot monster: red horns and angry red eyes, as in the game
+    PV_BMP.k.forEach((row, r) => [...row].forEach((ch, k) => { if (ch === '#') { ctx.fillStyle = '#d0d7de'; ctx.fillRect(kx - 4 * kc + k * kc, ky - 4 * kc + r * kc, kc, kc); } }));
+    ctx.fillStyle = '#ff5f5f'; for (const hx of [-3, 2]) ctx.fillRect(kx + hx * kc, ky - 5.5 * kc, kc, kc * 1.6);
+    ctx.fillStyle = '#ff2a2a'; for (const ex of [-2, 1]) ctx.fillRect(kx + ex * kc, ky - kc, kc, kc);
+  }
   else if (c < 1.2) { ctx.font = `${Math.round(h * 0.07)}px ${FONT}`; ctx.fillStyle = '#e5c07b'; for (let i = 0; i < 6; i++) ctx.fillText('*', kx + Math.cos(i) * (c - 0.85) * h * 0.4, ky + Math.sin(i) * (c - 0.85) * h * 0.4); }
   // the height climbing, on the right below the title
   const fs = Math.max(8, Math.round(h * 0.085));

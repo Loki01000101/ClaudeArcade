@@ -51,7 +51,9 @@ narrow screens the HUD goes inside the column. World y grows downwards; `camY` o
   reachable. Extras (more early on) and deprecated decoys (more later) go in between. `/dev/null` holes
   appear after 300 m, at least 130 px to the side of the path platform above and 90 px from the one below,
   and clear the non-path platforms round them.
-- **Monsters** (`MON`): `sparkle` (gemini, 1 hp, 100 pts) sweeps side to side; `knot` (gpt, 2 hp, 200 pts)
+- **Monsters** (`MON`): each logo bitmap is the body; `drawMonster()` adds a red glow, angry eyes that
+  track the player, slanted brows and a snapping toothy mouth (placed by `face`), plus horns and spider
+  legs on the knot and tentacles on the infinity. `sparkle` (gemini, 1 hp, 100 pts) sweeps side to side; `knot` (gpt, 2 hp, 200 pts)
   bobs, after `diff > 0.08`; `inf` (meta, 3 hp, 300 pts) drifts in a loop, after `diff > 0.2`. The first
   spawns at 150 m; until `diff` reaches 0.3 there's only one at a time. Landing on one from above stomps it;
   touching one otherwise kills you, unless `[sudo]` is armed or you're flying.

@@ -69,12 +69,17 @@ const PUPS = {
 // the player: a small blocky Claude figure (e = eye position; eyes are drawn separately so they can look around)
 const FIG = ['.#########.', '.#########.', '.#########.', '###########', '.#########.', '.#########.', '.#.#...#.#.', '.#.#...#.#.'];
 const PXS = 2.8, FIG_W = FIG[0].length * PXS, FIG_H = FIG.length * PXS, HALF = FIG_W / 2 - 2, FEET = FIG_H / 2;
-// monsters: tiny pixel caricatures of other AI models' logos
+// monsters: other AI models' logos turned into monsters. The logo is the body (bmp); drawMonster() adds the
+// angry face (eyes that track the player, brows, a snapping toothy mouth) and the extras (horns, legs, tentacles).
+// face values are in cells from the centre: ex/ey eyes, my mouth y, mw mouth width
 const MON = {
-  sparkle: {name: 'gemini', hp: 1, pts: 100, cell: 3, bmp: ['....#....', '....#....', '...###...', '..#####..', '#########', '..#####..', '...###...', '....#....', '....#....'],
-    col: r => ['#5fafff', '#5fafff', '#6fa0f5', '#7f92ee', '#8f84e6', '#9f76df', '#ad6bd9', '#bb62d4', '#c678dd'][r]},
-  knot: {name: 'gpt', hp: 2, pts: 200, cell: 3, bmp: ['..####..', '.##..##.', '##.##.##', '#.#..#.#', '#.#..#.#', '##.##.##', '.##..##.', '..####..'], col: () => '#d0d7de'},
-  inf: {name: 'meta', hp: 3, pts: 300, cell: 3, bmp: ['.###....###.', '#...#..#...#', '#....##....#', '#....##....#', '#...#..#...#', '.###....###.'], col: () => '#5fafff'},
+  sparkle: {name: 'gemini', hp: 1, pts: 100, cell: 4, bmp: ['.....#.....', '.....#.....', '....###....', '...#####...', '..#######..', '###########', '..#######..', '...#####...', '....###....', '.....#.....', '.....#.....'],
+    col: r => ['#5fafff', '#5fafff', '#68a7f8', '#729ff2', '#7c97ec', '#868fe6', '#9087e0', '#9a7fda', '#a477d4', '#b672d8', '#c678dd'][r],
+    face: {ex: 1.6, ey: -0.6, my: 1.4, mw: 4, legs: 0, horns: false, tentacles: false}},
+  knot: {name: 'gpt', hp: 2, pts: 200, cell: 4.5, bmp: ['..####..', '.##..##.', '##.##.##', '#.#..#.#', '#.#..#.#', '##.##.##', '.##..##.', '..####..'], col: () => '#d0d7de',
+    face: {ex: 1.5, ey: -0.8, my: 1.5, mw: 3.6, legs: 4, horns: true, tentacles: false}},
+  inf: {name: 'meta', hp: 3, pts: 300, cell: 4, bmp: ['.####....####.', '##..##..##..##', '#....####....#', '#....####....#', '##..##..##..##', '.####....####.'], col: () => '#5fafff',
+    face: {ex: 4, ey: 0, my: 1.9, mw: 3, legs: 0, horns: false, tentacles: true}},
 };
 for (const k in MON) { const m = MON[k]; m.w = m.bmp[0].length * m.cell; m.h = m.bmp.length * m.cell; }
 
@@ -505,6 +510,55 @@ function drawFigure(x, y, time) {
   else for (const c of [3, 7]) ctx.fillRect(x0 + (c + ec * 0.5) * PXS, y0 + er * PXS, PXS, PXS * 1.6);
   ctx.restore();
 }
+function drawMonster(m, time) {
+  const M = MON[m.kind], F = M.face, c = M.cell, fl = m.flash > 0, red = fl ? '#ffffff' : '#ff5f5f', dark = '#1a0508';
+  const wig = reduced ? 0 : Math.sin(time * 10 + m.ph), top = m.y - M.h / 2, bot = m.y + M.h / 2;
+  ctx.lineCap = 'square'; ctx.lineJoin = 'miter';
+  // spider legs (knot) and tentacles (infinity) wriggle underneath
+  ctx.strokeStyle = red; ctx.lineWidth = c * 0.7;
+  for (let i = 0; i < F.legs; i++) {
+    const lx = m.x + (i - (F.legs - 1) / 2) * (M.w / F.legs) * 0.9, dir = lx < m.x ? -1 : 1, s = (i % 2 ? 1 : -1) * wig * c * 0.6;
+    ctx.beginPath(); ctx.moveTo(lx, bot - c); ctx.lineTo(lx + dir * c * 1.3, bot + c + s); ctx.lineTo(lx + dir * c * 0.7, bot + c * 2.6); ctx.stroke();
+  }
+  if (F.tentacles) for (const tx of [-M.w * 0.32, 0, M.w * 0.32]) {
+    ctx.beginPath(); ctx.moveTo(m.x + tx, bot - c);
+    for (let k = 1; k <= 4; k++) ctx.lineTo(m.x + tx + Math.sin(time * 7 + k + tx) * (reduced ? 0 : c * 0.8) * (k % 2 ? 1 : -1), bot - c + k * c);
+    ctx.stroke();
+  }
+  // horns
+  if (F.horns) {
+    ctx.fillStyle = red;
+    for (const sx of [-1, 1]) {
+      const hx = m.x + sx * M.w * 0.3;
+      ctx.beginPath(); ctx.moveTo(hx - c * 0.9, top + c * 0.8); ctx.lineTo(hx + c * 0.9, top + c * 0.8); ctx.lineTo(hx + sx * c * 1.1, top - c * 2.2); ctx.closePath(); ctx.fill();
+    }
+  }
+  // the logo body, with a hostile red glow
+  ctx.shadowColor = '#ff5f5f'; ctx.shadowBlur = 12;
+  bitmap(M.bmp, m.x, m.y, c, fl ? () => '#ffffff' : M.col);
+  ctx.shadowBlur = 0;
+  // angry eyes that track the player
+  const lx = Math.sign(p.x - m.x) * c * 0.45, ly = Math.sign(p.y - m.y) * c * 0.4;
+  for (const sx of [-1, 1]) {
+    const ex = m.x + sx * F.ex * c, ey = m.y + F.ey * c;
+    ctx.fillStyle = dark; ctx.fillRect(ex - c * 1.35, ey - c * 1.15, c * 2.7, c * 2.4);
+    ctx.fillStyle = '#f4f4f4'; ctx.fillRect(ex - c * 1.1, ey - c * 0.9, c * 2.2, c * 1.9);
+    ctx.fillStyle = '#ff2a2a'; ctx.fillRect(ex - c * 0.5 + lx, ey - c * 0.45 + ly, c, c);
+    ctx.strokeStyle = dark; ctx.lineWidth = c * 0.9;
+    ctx.beginPath(); ctx.moveTo(ex + sx * c * 1.5, ey - c * 2); ctx.lineTo(ex - sx * c * 1.1, ey - c * 0.9); ctx.stroke(); // brow, low on the inside
+  }
+  // a toothy mouth that snaps open and shut
+  const mw = F.mw * c, my = m.y + F.my * c, jaw = c * (reduced ? 1.4 : 1.1 + 0.7 * (Math.sin(time * 7 + m.ph) > 0 ? 1 : 0));
+  ctx.fillStyle = dark; ctx.fillRect(m.x - mw / 2 - c * 0.25, my - c * 0.25, mw + c * 0.5, jaw + c * 0.5);
+  ctx.fillStyle = '#f4f4f4';
+  const n = Math.max(2, Math.round(F.mw)), tw = mw / n;
+  for (let i = 0; i < n; i++) {
+    const x = m.x - mw / 2 + i * tw;
+    ctx.beginPath(); ctx.moveTo(x, my); ctx.lineTo(x + tw, my); ctx.lineTo(x + tw / 2, my + jaw * 0.6); ctx.closePath(); ctx.fill();
+    ctx.beginPath(); ctx.moveTo(x, my + jaw); ctx.lineTo(x + tw, my + jaw); ctx.lineTo(x + tw / 2, my + jaw * 0.45); ctx.closePath(); ctx.fill();
+  }
+  if (M.hp > 1) text('▪'.repeat(m.hp), m.x, top - (F.horns ? c * 3.2 : c * 1.2), '#ff5f5fcc', 9, 'center');
+}
 function drawWorld(time) {
   // holes
   for (const h of holes) {
@@ -521,11 +575,7 @@ function drawWorld(time) {
   // monsters
   for (const m of monsters) {
     if (m.y < camY - 40 || m.y > camY + VH + 40) continue;
-    const M = MON[m.kind];
-    ctx.shadowColor = M.col(0); ctx.shadowBlur = 8;
-    bitmap(M.bmp, m.x, m.y, M.cell, m.flash > 0 ? () => '#ffffff' : M.col);
-    ctx.shadowBlur = 0;
-    if (M.hp > 1) text('▪'.repeat(m.hp), m.x, m.y + M.h / 2 + 8, '#ff5f5fcc', 8, 'center');
+    drawMonster(m, time);
   }
   for (const s of shots) text(s.txt, s.x, s.y, C.yellow, 14, 'center', 6, true);
   // exhaust while flying
