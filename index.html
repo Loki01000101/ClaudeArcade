@@ -670,6 +670,7 @@ function back() { sfx.select(); if (view.name === 'main') zoomOut(); else showVi
 // To add a game: append it here. Pages hold 4 slots; the last page is padded with under-construction slots.
 const GAMES = [
   {id: 'claude-swing', title: 'SWING', href: 'claude-swing/index.html', blurb: 'grapple over /dev/null', preview: drawSwing},
+  {id: 'claude-chess', title: 'CHESS', href: 'claude-chess/index.html', blurb: 'claude vs chatgpt, 8x8', preview: drawChess},
 ];
 $('count').textContent = GAMES.length; $('countWord').textContent = GAMES.length === 1 ? 'game' : 'games';
 const grid = $('grid'), prevBtn = $('prev'), nextBtn = $('next');
@@ -754,6 +755,55 @@ function drawSwing(ctx, w, h, t) {
   ctx.save(); ctx.translate(px - cam, py); ctx.rotate(t * 3);
   ctx.font = `${Math.round(h * 0.17)}px ${FONT}`; ctx.fillStyle = '#d97757'; ctx.shadowColor = '#d97757'; ctx.shadowBlur = 10;
   ctx.fillText('✻', 0, 0); ctx.restore();
+}
+// Claude Chess attract loop: a mini black-and-white board playing out the scholar's mate, then resetting
+const PV_BMP = {
+  p: ['........', '...##...', '..####..', '...##...', '..####..', '..####..', '.######.', '........'],
+  r: ['........', '.#.##.#.', '.######.', '..####..', '..####..', '..####..', '.######.', '........'],
+  n: ['........', '..###...', '.#####..', '###.##..', '...###..', '..####..', '.#####..', '........'],
+  b: ['...##...', '..####..', '..####..', '..####..', '...##...', '..####..', '.######.', '........'],
+  q: ['#..##..#', '##.##.##', '.######.', '..####..', '..####..', '..####..', '.######.', '........'],
+  K: ['...##...', '.#.##.#.', '..####..', '########', '########', '..####..', '.#.##.#.', '...##...'], // the claude star
+  k: ['..####..', '.##..##.', '##.##.##', '#.#..#.#', '#.#..#.#', '##.##.##', '.##..##.', '..####..'], // the chatgpt knot
+};
+const PV_START = 'rnbqkbnrpppppppp' + '.'.repeat(32) + 'PPPPPPPPRNBQKBNR';
+const PV_MOVES = [[52, 36, 'e4'], [12, 28, 'e5'], [61, 34, 'Bc4'], [1, 18, 'Nc6'], [59, 31, 'Qh5'], [6, 21, 'Nf6'], [31, 13, 'Qxf7#']];
+function pvPiece(ctx, p, x, y, c) {
+  const w = p < 'a', bmp = PV_BMP[p === 'K' || p === 'k' ? p : p.toLowerCase()];
+  for (const [colr, o] of [[w ? '#2b1209' : '#d0d7de', 1], [w ? '#d97757' : '#16191e', 0]]) {
+    ctx.fillStyle = colr;
+    bmp.forEach((row, ry) => [...row].forEach((ch, rx) => { if (ch === '#') ctx.fillRect(x + rx * c - o, y + ry * c - o, c + 2 * o, c + 2 * o); }));
+  }
+}
+function drawChess(ctx, w, h, t) {
+  ctx.fillStyle = '#0d0f12'; ctx.fillRect(0, 0, w, h);
+  const STEP = 1, HOLD = 2.6, cyc = t % (PV_MOVES.length * STEP + HOLD), n = Math.min(PV_MOVES.length, Math.floor(cyc / STEP));
+  const u = Math.min(1, (cyc - n * STEP) / 0.3);
+  const b = [...PV_START];
+  for (let i = 0; i < n; i++) { const [f, to] = PV_MOVES[i]; b[to] = b[f]; b[f] = '.'; }
+  const q = Math.floor(Math.min(h * 0.6, w * 0.5) / 8), bx = Math.round(w * 0.1), by = Math.round(h * 0.36); // below the box's block title
+  ctx.fillStyle = '#4b525c'; ctx.fillRect(bx - 2, by - 2, q * 8 + 4, q * 8 + 4);
+  for (let s = 0; s < 64; s++) { ctx.fillStyle = ((s >> 3) + (s & 7)) % 2 ? '#101215' : '#c9d1d9'; ctx.fillRect(bx + (s & 7) * q, by + (s >> 3) * q, q, q); }
+  const last = n ? PV_MOVES[n - 1] : null, cell = Math.max(1, Math.floor(q * 0.8 / 8)), off = (q - cell * 8) / 2;
+  if (last) for (const s of [last[0], last[1]]) { ctx.fillStyle = '#e5c07b66'; ctx.fillRect(bx + (s & 7) * q, by + (s >> 3) * q, q, q); }
+  const ease = 1 - Math.pow(1 - u, 3);
+  for (let s = 0; s < 64; s++) {
+    if (b[s] === '.') continue;
+    let x = bx + (s & 7) * q, y = by + (s >> 3) * q;
+    if (last && s === last[1] && u < 1) { const fx = bx + (last[0] & 7) * q, fy = by + (last[0] >> 3) * q; x = fx + (x - fx) * ease; y = fy + (y - fy) * ease; }
+    pvPiece(ctx, b[s], Math.round(x + off), Math.round(y + off), cell);
+  }
+  // the move list beside the board, in the game's terminal voice
+  const lx = bx + q * 8 + Math.round(w * 0.07), fs = Math.max(8, Math.round(h * 0.07));
+  if (lx + fs * 5 < w) {
+    ctx.textAlign = 'left'; ctx.textBaseline = 'top'; ctx.font = `${fs}px ${FONT}`;
+    for (let i = 0; i < n; i += 2) {
+      ctx.fillStyle = i + 2 >= n ? '#c9d1d9' : '#8b949e';
+      ctx.fillText(`${i / 2 + 1}. ${PV_MOVES[i][2]} ${PV_MOVES[i + 1] && i + 1 < n ? PV_MOVES[i + 1][2] : ''}`, lx, by + (i / 2) * fs * 1.4);
+    }
+    if (n === PV_MOVES.length && u >= 1) { ctx.font = `700 ${fs}px ${FONT}`; ctx.fillStyle = '#d97757'; ctx.fillText('checkmate', lx, by + 4.6 * fs * 1.4); }
+    ctx.textBaseline = 'alphabetic';
+  }
 }
 function drawBlank(ctx, w, h) { ctx.fillStyle = '#0d0f12'; ctx.fillRect(0, 0, w, h); }
 function progText(t) { const c = t % 7, pct = c < 5 ? Math.floor(c / 5 * 99) : 99; return `[${'#'.repeat(Math.floor(pct / 10)).padEnd(10, '-')}] ${pct}%`; }

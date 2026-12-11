@@ -80,9 +80,10 @@ check('start opens the game select', await view() === 'games');
 check('both arrows shaded with one page', await js(`prev.getAttribute('aria-disabled') + next.getAttribute('aria-disabled')`) === 'truetrue');
 const fa = await shot('06-games-frame-a'); await sleep(400); const fb = await shot('06-games-frame-b');
 check('previews animate', fa !== fb);
-await key('ArrowRight'); await key('Enter'); await sleep(150); await shot('07-denied');
-check('locked slot is denied', (await js(`deny.textContent`)).includes('slot-02: Permission denied'));
-await key('ArrowDown'); check('arrow keys move the selection', (await focused()).startsWith('slot-04'));
+check('chess box is listed second', (await js(`document.querySelectorAll('.box.game')[1]?.textContent || ''`)).includes('claude-chess'));
+await key('ArrowDown'); await key('Enter'); await sleep(150); await shot('07-denied');
+check('locked slot is denied', (await js(`deny.textContent`)).includes('slot-03: Permission denied'));
+await key('ArrowRight'); check('arrow keys move the selection', (await focused()).startsWith('slot-04'));
 
 // --- settings + back
 await key('Escape'); await sleep(100); await key('ArrowDown'); await key('Enter'); await sleep(200); await shot('08-settings');
@@ -114,6 +115,22 @@ for (let i = 0; i < 4; i++) await key('ArrowDown');
 await shot('14-swing-exit-row');
 await key('Enter'); await sleep(900);
 check('Swing exit row returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
+
+// --- Claude Chess: opens from its box; red close, exit row and esc all lead back
+await key('ArrowRight'); await key('Enter'); await sleep(900);
+check('the Chess box opens the game', (await js('location.pathname')).endsWith('claude-chess/index.html'));
+await shot('14b-chess-menu');
+c = await center('.bar .close'); await click(c.x, c.y); await sleep(900);
+check('Chess red close returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
+const chessUrl = pathToFileURL(join(root, 'claude-chess', 'index.html')).href;
+await go(chessUrl);
+for (let i = 0; i < 5; i++) await key('ArrowDown');
+await key('Enter'); await sleep(900);
+check('Chess exit row returns to the game select', (await js('location.hash')) === '#games' && await view() === 'games');
+await go(chessUrl); await key('Escape'); await sleep(900);
+check('Chess esc on the menu returns to the game select', (await js('location.hash')) === '#games');
+await go(chessUrl + '?perft'); await sleep(6000);
+check('Chess move generator passes perft', await js('window.perftResult') === true);
 
 // --- portrait, reduced motion, skip, #menu
 await go(url, 390, 844);

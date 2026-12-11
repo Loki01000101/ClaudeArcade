@@ -4,7 +4,7 @@ A collection of small, original browser games. Each one looks like a program run
 window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 
 - Repo: https://github.com/Loki01000101/ClaudeArcade (branch `main`)
-- Live: https://loki01000101.github.io/ClaudeArcade/ (hub), `/claude-swing/` (Claude Swing)
+- Live: https://loki01000101.github.io/ClaudeArcade/ (hub), `/claude-swing/` (Claude Swing), `/claude-chess/` (Claude Chess)
 
 ## Repo layout
 
@@ -12,7 +12,7 @@ window. Every game is a single self-contained HTML file, hosted on GitHub Pages.
 claude-arcade/
   index.html            arcade hub: pixel-art cabinet whose screen is the terminal menu + game select
   CLAUDE.md             this file: shared conventions
-  tests/hub-walkthrough.mjs   headless Chrome walkthrough of the hub and the way back from games
+  tests/hub-walkthrough.mjs   headless Chrome walkthrough of the hub, the way back from games, chess perft
   screenshots/          written by the walkthrough (git-ignored)
   claude-<name>/
     index.html          the game, fully self-contained
@@ -249,7 +249,7 @@ renamed.
 
 ## Workflow
 
-- **Hub walkthrough:** `node tests/hub-walkthrough.mjs` drives the hub (and Swing's way back) in
+- **Hub walkthrough:** `node tests/hub-walkthrough.mjs` drives the hub (and Swing's and Chess's way back, plus Chess's perft) in
   headless Chrome, prints one line per check and saves screenshots to `screenshots/`. Run it after
   changing the hub or a game's menu. Keep test and screenshot output inside this folder.
 - **Otherwise no test suite.** Verify every change by:
@@ -269,5 +269,6 @@ renamed.
   3. Set the title bar to `claude@<name>: ~/games — zsh` and the prompt line HUD.
   4. Pick the localStorage prefix `claude-<name>-`.
   5. Add an `exit` menu row, Esc on the menu and a red close link, all to `../index.html#games`.
-  6. Add a `GAMES` entry in the hub, with a `preview` function (see "Adding a game").
+  6. Add a `GAMES` entry in the hub, with a `preview` function (see "Adding a game"), and give its way back
+     checks in `tests/hub-walkthrough.mjs` (the locked-slot check targets the first empty slot).
   7. Add the game's `CLAUDE.md`.
