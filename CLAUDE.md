@@ -33,18 +33,28 @@ the terminal menu, which is the same terminal-window shell as the games.
 ### Scene
 - **SVG:** one inline SVG (`viewBox="360 40 740 770"`, `meet`). The room's wall and floor extend far
   past the `viewBox`, so any aspect ratio still shows a room.
-- **Pixel-art cabinet:** an original, generic upright with `shape-rendering="crispEdges"`. Every
-  coordinate is a multiple of 4 (one "pixel" = 4 units), so keep new detail on that grid.
-  - **Body:** wood-grain sides (`#wood` pattern) and black trim.
-  - **Marquee:** backlit block letters, built by `blockRects()`.
-  - **3D:** the right side and top are drawn by `drawSide()` (`#side3d`) in oblique projection: going back
-    moves 88 right and 32 up, built from 4-unit columns so receding edges are pixel stairs.
-  - **Screen:** a bezel around the CRT `#glass`. `layoutGlass()` gives every `.gl` rect the browser
-    window's aspect ratio, fitted inside a 216×192 box centred at (600, 288), so the zoomed terminal fills
-    the window with no bars. `computeT()` calls it, so resizing keeps it in step.
-  - **Controls:** a stepped control panel, with `[1P]`/`[A]`/`[B]`/`[C]` labels.
-  - **Base:** a coin door with lit `[INSERT COIN]` slots, and kick-plate vents.
-  - Repeated pixels (the grille and vents) are generated in the "cabinet details" block of the script.
+- **Pixel-art cabinet:** an original take on a modern upright (shape only, no real game's art), drawn by
+  `buildCabinet()` on the 4-unit grid with `shape-rendering="crispEdges"`.
+  - **Projection:** oblique 3D, `P(x, y, z) = (x + 0.9z, y - 0.2z)` with z going back, so the right side and
+    the top show. `pixels()` fills polygons cell by cell (a 4×4 cell is in if its centre is), so curves and
+    slopes come out as pixel stairs, then merges each row into runs of `<rect>`s.
+  - **Side panels:** `PROFILE` is the side outline as `[z, y]`. Its front edge (`FRONT`, rounded with
+    `chaikin()`) runs: marquee, a deep curve back into the screen recess, the screen, the jutting control
+    panel and its lip, the notch under it, the base. The black front edges (t-molding), the left panel's
+    inner face and the right panel's outer face are all made from it. Change the shape there.
+  - **Front faces:** plain rectangles shifted by their depth (`face(z, yTop, yBottom)`): the marquee box,
+    the recessed screen plane with the bezel, the lower front with the coin door, and the control panel
+    front with cream start buttons. The control panel top is a sloped polygon with two red joysticks and
+    blue/amber/orange buttons.
+  - **Art:** `bandArt(y)` gives night-sky bands and racing stripes shared by the side and the lower front.
+    `sideArt(z, y)` adds a Claude Swing scene on the side: a cyan `[o]` node, a dotted rope and a big
+    orange star.
+  - **Powered-on lights:** `#cabLit` (`.coin-lit`) holds the lit buttons, the magenta control panel trim
+    and the coin lights. The blue underglow is a blurred polygon on the floor. `.marq-lit` lights the
+    marquee.
+  - **Screen:** the CRT `#glass` sits on the screen plane. `layoutGlass()` gives every `.gl` rect the
+    browser window's aspect ratio, fitted inside `GBOX` (216×192, centred at (672, 268)), so the zoomed
+    terminal fills the window with no bars. `computeT()` calls it, so resizing keeps it in step.
 - **Plug and cord:** the plug is the button (`#plug`, `role="button"`, with a 46-unit hit circle).
   `setPlug(x, y, angle)` moves it and redraws the cord as a bezier snapped to the 4-unit grid, giving
   pixel stairs.
