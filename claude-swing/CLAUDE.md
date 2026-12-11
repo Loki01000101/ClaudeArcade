@@ -68,7 +68,8 @@ section comments:
 | Play | Space / Enter / ↑ / W / click / tap to grab; P / Esc pause; M mute |
 | Paused | a grab input resumes and holds on; P / Esc resume with the rope kept; Q quit |
 | Dead | grab input restarts; Esc / Q menu |
-| Menu | ↑↓ select, ←→ level, Space / Enter run |
+| Menu | ↑↓ select, ←→ level, Space / Enter run; Esc or the `exit` row goes to `../index.html#games` |
+| Any screen | the red title-bar dot is a link back to the hub's game select |
 
 ## Tuning constants (top of the script)
 

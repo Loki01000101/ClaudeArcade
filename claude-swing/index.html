@@ -21,7 +21,10 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mon
 .term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
 .bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
 .bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
-.bar i:nth-child(1){background:#ff5f57}.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+/* the red light closes the game and returns to the arcade's game select */
+.bar .close{width:12px;height:12px;border-radius:50%;display:grid;place-items:center;flex:none;background:#ff5f57;color:#0000;font:700 10px/1 sans-serif;text-decoration:none}
+.bar .close:hover,.bar .close:focus-visible{color:#5a0f0a;outline:none;box-shadow:0 0 0 2px #ff5f5755}
 .bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .screen{position:relative;height:clamp(200px,min(64vh,72vw),600px);cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
 .screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
@@ -36,7 +39,7 @@ body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mon
 </head>
 <body>
 <div class="term">
-  <div class="bar"><i></i><i></i><i></i><span>claude@swing: ~/games — zsh</span></div>
+  <div class="bar"><a class="close" href="../index.html#games" title="close: back to the game select" aria-label="Close Claude Swing and go back to the arcade game select">×</a><i></i><i></i><span>claude@swing: ~/games — zsh</span></div>
   <div class="screen" id="screen"><canvas id="c"></canvas></div>
   <div class="prompt"><span class="u">claude@swing</span>:<span class="p">~</span>$ score <b id="score">0</b> · <b id="dist">0</b>m · lvl <b id="lvl">1</b> · <b id="mult">x1</b> · best <b id="best">0</b><span class="cur"></span></div>
 </div>
@@ -250,12 +253,16 @@ function pause() { if (state === 'play') { state = 'paused'; release(); } }
 // resuming any other way leaves the rope on until the next grab press + release
 function resume(id) { state = 'play'; if (id !== undefined) { inputs.add(id); held = true; } }
 function changeLvl(dlt) { menuSel = 1; menuLvl = Math.max(1, Math.min(10, menuLvl + dlt)); sfx.menu(); }
+const ARCADE = '../index.html#games'; // the arcade hub's game select
+const MENU_ROWS = 5;
+function exitToArcade() { location.href = ARCADE; }
 function activate(i) {
   sfx.menu();
   if (i === 0) begin('endless', 1);
   else if (i === 1) begin('level', menuLvl);
   else if (i === 2) state = 'scores';
-  else toggleMute();
+  else if (i === 3) toggleMute();
+  else exitToArcade();
 }
 
 const GRAB = ['Space', 'ArrowUp', 'KeyW', 'Enter'];
@@ -270,8 +277,9 @@ addEventListener('keydown', e => {
   if (k === 'KeyM') { if (!e.repeat) toggleMute(); return; } // mute works on every screen
   if (state === 'menu') {
     if (e.repeat && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
-    if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + 3) % 4; sfx.menu(); }
-    else if (k === 'ArrowDown' || k === 'KeyS') { menuSel = (menuSel + 1) % 4; sfx.menu(); }
+    if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + MENU_ROWS - 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'ArrowDown' || k === 'KeyS') { menuSel = (menuSel + 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'Escape') exitToArcade();
     else if (k === 'ArrowLeft' || k === 'KeyA') changeLvl(-1);
     else if (k === 'ArrowRight' || k === 'KeyD') changeLvl(1);
     else if (k === 'Space' || k === 'Enter') activate(menuSel);
@@ -646,7 +654,7 @@ function drawMenu(time) {
   ctx.fillStyle = '#0d0f12e0'; ctx.fillRect(0, 0, viewW, WH);
   const yEnd = drawLogo(44), cx = viewW / 2;
   text('$ ./claude-swing --menu', cx, yEnd + 28, C.green, 14, 'center');
-  const rows = ['endless', 'level select', 'high scores', `sound: ${muted ? 'off' : 'on'}`];
+  const rows = ['endless', 'level select', 'high scores', `sound: ${muted ? 'off' : 'on'}`, 'exit'];
   const left = cx - 150, y0 = yEnd + 74;
   rows.forEach((r, i) => {
     const y = y0 + i * 36, sel = i === menuSel, col = sel ? C.orange : C.ink;
@@ -665,10 +673,10 @@ function drawMenu(time) {
       uiHits.push({x: ax - 18, y, w: 36, h: 32, act: () => changeLvl(-1)}, {x: ax + 50, y, w: 36, h: 32, act: () => changeLvl(1)});
     }
   });
-  const desc = ['the classic run: start easy, it never ends', `start at difficulty lvl ${menuLvl} (${(menuLvl - 1) * 500}m in)`, 'cat ~/.claude_swing_history', 'retro beeps, toggle any time with M'][menuSel];
-  text(desc, cx, y0 + 4 * 36 + 8, C.dim, 13, 'center');
-  text(`best endless: ${best} pts`, cx, y0 + 4 * 36 + 34, C.yellow, 13, 'center');
-  text('↑↓ select · ←→ level · space / click to run · mash to climb · P pause', cx, WH - 24, '#8b949e', 12, 'center');
+  const desc = ['the classic run: start easy, it never ends', `start at difficulty lvl ${menuLvl} (${(menuLvl - 1) * 500}m in)`, 'cat ~/.claude_swing_history', 'retro beeps, toggle any time with M', 'cd .. (back to the arcade game select)'][menuSel];
+  text(desc, cx, y0 + rows.length * 36 + 8, C.dim, 13, 'center');
+  text(`best endless: ${best} pts`, cx, y0 + rows.length * 36 + 34, C.yellow, 13, 'center');
+  text('↑↓ select · ←→ level · space / click to run · mash to climb · P pause · esc exit', cx, WH - 24, '#8b949e', 12, 'center');
 }
 
 function drawScores(y, w, cx) {
