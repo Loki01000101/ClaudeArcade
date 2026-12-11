@@ -1,0 +1,1009 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Claude Chess</title>
+<meta name="claude:search" content="Chess drawn inside a terminal window: Claude (orange, white) against ChatGPT (black) on a black-and-white pixel board. The kings are the Claude starburst and a ChatGPT knot icon, and the other pieces are pixel art with each side's motif. Full rules with castling, en passant, promotion, checkmate and draws. Play hot-seat with two players or against a built-in computer opponent at three difficulties, with undo, board flip, sound and a local win/loss record.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;700&display=swap" rel="stylesheet">
+<style>
+/* VOICE: playful hacker toy, terse terminal copy
+   IDEA: chess running inside a terminal emulator window, claude.exe vs chatgpt.exe
+   PICTURE: a black-and-white pixel board, orange Claude pieces, black ChatGPT pieces
+   COLOUR and TYPE: near-black console, Claude orange, cyan move hints; JetBrains Mono
+   LAYOUT: one centered window, title bar, game, prompt line */
+:root{color-scheme:light dark;--bg:light-dark(#cfd4da,#050607);--ink:light-dark(#1b1e22,#c9d1d9)}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "JetBrains Mono",ui-monospace,Consolas,monospace;overflow-x:clip;display:grid;place-items:center;padding:clamp(8px,3vw,32px)}
+.term{width:min(1100px,100%);background:#0d0f12;border-radius:10px;overflow:hidden;box-shadow:0 30px 80px -20px #000a,0 0 0 1px #ffffff14}
+.bar{display:flex;align-items:center;gap:8px;padding:10px 14px;background:#1c1f24;border-bottom:1px solid #000;color:#8b949e;font-size:13px}
+.bar i{width:12px;height:12px;border-radius:50%;display:block;flex:none}
+.bar i:nth-child(2){background:#febc2e}.bar i:nth-child(3){background:#28c840}
+/* the red light closes the game and returns to the arcade's game select */
+.bar .close{width:12px;height:12px;border-radius:50%;display:grid;place-items:center;flex:none;background:#ff5f57;color:#0000;font:700 10px/1 sans-serif;text-decoration:none}
+.bar .close:hover,.bar .close:focus-visible{color:#5a0f0a;outline:none;box-shadow:0 0 0 2px #ff5f5755}
+.bar span{flex:1;text-align:center;margin-right:52px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.screen{position:relative;height:clamp(300px,min(72vh,96vw),640px);touch-action:none;user-select:none;-webkit-user-select:none}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+.screen::after{content:"";position:absolute;inset:0;pointer-events:none;background:repeating-linear-gradient(#0000 0 2px,#0000002e 2px 3px),radial-gradient(ellipse at center,#0000 60%,#0007)}
+.prompt{padding:10px 16px 12px;color:#c9d1d9;font-size:14px;border-top:1px solid #ffffff10;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.prompt .u{color:#87d75f}.prompt .p{color:#5fafff}.prompt b{color:#d97757;font-weight:700}
+.cur{display:inline-block;width:.6em;height:1.1em;vertical-align:-.2em;background:#c9d1d9;margin-left:4px;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+@media(prefers-reduced-motion:reduce){.cur{animation:none}}
+@media(max-width:600px){.prompt{font-size:13px}.bar span{margin-right:0}}
+</style>
+</head>
+<body>
+<div class="term">
+  <div class="bar"><a class="close" href="../index.html#games" title="close: back to the game select" aria-label="Close Claude Chess and go back to the arcade game select">×</a><i></i><i></i><span>claude@chess: ~/games — zsh</span></div>
+  <div class="screen" id="screen"><canvas id="c" role="img" aria-label="Claude Chess menu"></canvas></div>
+  <div class="prompt"><span class="u">claude@chess</span>:<span class="p">~</span>$ turn <b id="turn">claude</b> · move <b id="move">1</b> · last <b id="last">-</b> · material <b id="mat">=</b><span class="cur"></span></div>
+</div>
+<script>
+{
+'use strict';
+// ---------- engine ----------
+// Pure chess rules + search, no DOM. Also stringified into a Web Worker for the computer opponent.
+// Squares are 0..63 with 0 = a8 and 63 = h1 (row-major from the top, as seen by white).
+// Pieces are 'PNBRQK' for white (claude) and 'pnbrqk' for black (chatgpt); empty is null.
+function Engine() {
+  'use strict';
+  const VAL = {p: 100, n: 320, b: 330, r: 500, q: 900, k: 0};
+  const INF = 1e9, MATE = 1e6;
+  const col = p => p < 'a' ? 'w' : 'b';
+  const inB = (r, f) => r >= 0 && r < 8 && f >= 0 && f < 8;
+  const KNT = [], KGT = [], RD = [], RO = [];
+  for (let s = 0; s < 64; s++) {
+    const r = s >> 3, f = s & 7;
+    const jumps = ds => ds.filter(([a, b]) => inB(r + a, f + b)).map(([a, b]) => (r + a) * 8 + f + b);
+    const rays = ds => ds.map(([a, b]) => { const out = []; for (let i = r + a, j = f + b; inB(i, j); i += a, j += b) out.push(i * 8 + j); return out; });
+    KNT[s] = jumps([[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]]);
+    KGT[s] = jumps([[-1, -1], [-1, 0], [-1, 1], [0, -1], [0, 1], [1, -1], [1, 0], [1, 1]]);
+    RD[s] = rays([[-1, -1], [-1, 1], [1, -1], [1, 1]]);
+    RO[s] = rays([[-1, 0], [1, 0], [0, -1], [0, 1]]);
+  }
+  const SQ = s => 'abcdefgh'[s & 7] + (8 - (s >> 3));
+  const START = 'rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1';
+  function fromFEN(fen) {
+    const [pos, turn, cs, ep, half, full] = fen.split(' ');
+    const b = new Array(64).fill(null); let i = 0;
+    for (const ch of pos) { if (ch === '/') continue; if (ch >= '1' && ch <= '8') i += +ch; else b[i++] = ch; }
+    return {b, turn, cs: {K: cs.includes('K'), Q: cs.includes('Q'), k: cs.includes('k'), q: cs.includes('q')},
+      ep: ep === '-' ? -1 : 'abcdefgh'.indexOf(ep[0]) + (8 - +ep[1]) * 8, half: +half || 0, full: +full || 1};
+  }
+  function key(s) { return s.b.map(p => p || '.').join('') + s.turn + (s.cs.K ? 'K' : '') + (s.cs.Q ? 'Q' : '') + (s.cs.k ? 'k' : '') + (s.cs.q ? 'q' : '') + s.ep; }
+  const kingSq = (b, c) => b.indexOf(c === 'w' ? 'K' : 'k');
+
+  // is square sq attacked by colour `by`?
+  function attacked(b, sq, by) {
+    const w = by === 'w', r = sq >> 3, f = sq & 7;
+    const pr = w ? r + 1 : r - 1, P = w ? 'P' : 'p';
+    if (pr >= 0 && pr < 8) { if (f > 0 && b[pr * 8 + f - 1] === P) return true; if (f < 7 && b[pr * 8 + f + 1] === P) return true; }
+    const N = w ? 'N' : 'n', K = w ? 'K' : 'k', B = w ? 'B' : 'b', R = w ? 'R' : 'r', Q = w ? 'Q' : 'q';
+    for (const t of KNT[sq]) if (b[t] === N) return true;
+    for (const t of KGT[sq]) if (b[t] === K) return true;
+    for (const ray of RD[sq]) for (const t of ray) { const p = b[t]; if (p) { if (p === B || p === Q) return true; break; } }
+    for (const ray of RO[sq]) for (const t of ray) { const p = b[t]; if (p) { if (p === R || p === Q) return true; break; } }
+    return false;
+  }
+  const inCheck = (s, c) => attacked(s.b, kingSq(s.b, c), c === 'w' ? 'b' : 'w');
+
+  // pseudo-legal moves (may leave the king in check); caps = captures and promotions only (quiescence)
+  function pseudo(s, caps) {
+    const b = s.b, us = s.turn, ms = [];
+    const add = (f, t, p, cap, flag) => {
+      if ((p === 'P' && t < 8) || (p === 'p' && t >= 56)) { for (const q of 'qrbn') ms.push({f, t, p, cap, promo: q, flag}); }
+      else ms.push({f, t, p, cap, flag});
+    };
+    for (let sq = 0; sq < 64; sq++) {
+      const p = b[sq]; if (!p || col(p) !== us) continue;
+      const t = p.toLowerCase();
+      if (t === 'p') {
+        const dir = us === 'w' ? -8 : 8, r = sq >> 3, f = sq & 7, one = sq + dir;
+        const promoRank = us === 'w' ? one < 8 : one >= 56;
+        if (!b[one] && (!caps || promoRank)) {
+          add(sq, one, p, null);
+          if (!caps && r === (us === 'w' ? 6 : 1) && !b[one + dir]) ms.push({f: sq, t: one + dir, p, cap: null, flag: 'd'});
+        }
+        for (const df of [-1, 1]) {
+          if (f + df < 0 || f + df > 7) continue;
+          const to = one + df, q = b[to];
+          if (q && col(q) !== us) add(sq, to, p, q);
+          else if (to === s.ep) ms.push({f: sq, t: to, p, cap: us === 'w' ? 'p' : 'P', flag: 'e'});
+        }
+      } else if (t === 'n' || t === 'k') {
+        for (const to of (t === 'n' ? KNT : KGT)[sq]) { const q = b[to]; if (q ? col(q) === us : caps) continue; ms.push({f: sq, t: to, p, cap: q}); }
+        if (t === 'k' && !caps) {
+          const them = us === 'w' ? 'b' : 'w', e = us === 'w' ? 60 : 4, R = us === 'w' ? 'R' : 'r';
+          if (sq === e && (us === 'w' ? s.cs.K : s.cs.k) && !b[e + 1] && !b[e + 2] && b[e + 3] === R &&
+              !attacked(b, e, them) && !attacked(b, e + 1, them) && !attacked(b, e + 2, them)) ms.push({f: e, t: e + 2, p, cap: null, flag: 'K'});
+          if (sq === e && (us === 'w' ? s.cs.Q : s.cs.q) && !b[e - 1] && !b[e - 2] && !b[e - 3] && b[e - 4] === R &&
+              !attacked(b, e, them) && !attacked(b, e - 1, them) && !attacked(b, e - 2, them)) ms.push({f: e, t: e - 2, p, cap: null, flag: 'Q'});
+        }
+      } else {
+        const sets = t === 'b' ? [RD] : t === 'r' ? [RO] : [RD, RO];
+        for (const set of sets) for (const ray of set[sq]) for (const to of ray) {
+          const q = b[to];
+          if (q) { if (col(q) !== us) ms.push({f: sq, t: to, p, cap: q}); break; }
+          if (!caps) ms.push({f: sq, t: to, p, cap: null});
+        }
+      }
+    }
+    return ms;
+  }
+
+  function make(s, m) {
+    const b = s.b.slice(), us = s.turn, cs = {K: s.cs.K, Q: s.cs.Q, k: s.cs.k, q: s.cs.q};
+    b[m.t] = m.promo ? (us === 'w' ? m.promo.toUpperCase() : m.promo) : m.p; b[m.f] = null;
+    if (m.flag === 'e') b[m.t + (us === 'w' ? 8 : -8)] = null;
+    if (m.flag === 'K') { b[m.t - 1] = b[m.t + 1]; b[m.t + 1] = null; } // rook h -> f
+    if (m.flag === 'Q') { b[m.t + 1] = b[m.t - 2]; b[m.t - 2] = null; } // rook a -> d
+    if (m.p === 'K') cs.K = cs.Q = false;
+    if (m.p === 'k') cs.k = cs.q = false;
+    for (const sq of [m.f, m.t]) { if (sq === 63) cs.K = false; if (sq === 56) cs.Q = false; if (sq === 7) cs.k = false; if (sq === 0) cs.q = false; }
+    return {b, turn: us === 'w' ? 'b' : 'w', cs, ep: m.flag === 'd' ? (m.f + m.t) / 2 : -1,
+      half: (m.p === 'P' || m.p === 'p' || m.cap) ? 0 : s.half + 1, full: s.full + (us === 'b' ? 1 : 0)};
+  }
+  const legalAfter = (s, m) => { const n = make(s, m); return attacked(n.b, kingSq(n.b, s.turn), n.turn) ? null : n; };
+  function legal(s) { return pseudo(s).filter(m => legalAfter(s, m)); }
+
+  function insufficient(b) {
+    const minors = [];
+    for (let i = 0; i < 64; i++) {
+      const p = b[i]; if (!p) continue;
+      const t = p.toLowerCase();
+      if (t === 'p' || t === 'r' || t === 'q') return false;
+      if (t !== 'k') minors.push({t, shade: ((i >> 3) + (i & 7)) % 2});
+    }
+    if (minors.length <= 1) return true;
+    return minors.every(m => m.t === 'b' && m.shade === minors[0].shade);
+  }
+  // null while the game goes on, else 'mate' | 'stalemate' | 'fifty' | 'repetition' | 'material'
+  function status(s, keys) {
+    if (!legal(s).length) return inCheck(s, s.turn) ? 'mate' : 'stalemate';
+    if (s.half >= 100) return 'fifty';
+    if (keys) { const k = key(s); if (keys.filter(x => x === k).length >= 3) return 'repetition'; }
+    if (insufficient(s.b)) return 'material';
+    return null;
+  }
+  function san(s, m, all) {
+    let out;
+    if (m.flag === 'K') out = 'O-O';
+    else if (m.flag === 'Q') out = 'O-O-O';
+    else {
+      const t = m.p.toUpperCase(), dest = SQ(m.t);
+      if (t === 'P') out = (m.cap ? 'abcdefgh'[m.f & 7] + 'x' : '') + dest + (m.promo ? '=' + m.promo.toUpperCase() : '');
+      else {
+        const others = (all || legal(s)).filter(o => o.p === m.p && o.t === m.t && o.f !== m.f);
+        let dis = '';
+        if (others.length) {
+          const sameF = others.some(o => (o.f & 7) === (m.f & 7)), sameR = others.some(o => (o.f >> 3) === (m.f >> 3));
+          dis = !sameF ? 'abcdefgh'[m.f & 7] : !sameR ? String(8 - (m.f >> 3)) : SQ(m.f);
+        }
+        out = t + dis + (m.cap ? 'x' : '') + dest;
+      }
+    }
+    const n = make(s, m);
+    if (inCheck(n, n.turn)) out += legal(n).length ? '+' : '#';
+    return out;
+  }
+  function perft(s, d) { if (d === 0) return 1; let n = 0; for (const m of legal(s)) n += perft(make(s, m), d - 1); return n; }
+
+  // ---- search: negamax + alpha-beta + quiescence, iterative deepening under a time budget ----
+  const PST = {
+    p: [0,0,0,0,0,0,0,0, 50,50,50,50,50,50,50,50, 10,10,20,30,30,20,10,10, 5,5,10,25,25,10,5,5, 0,0,0,20,20,0,0,0, 5,-5,-10,0,0,-10,-5,5, 5,10,10,-20,-20,10,10,5, 0,0,0,0,0,0,0,0],
+    n: [-50,-40,-30,-30,-30,-30,-40,-50, -40,-20,0,0,0,0,-20,-40, -30,0,10,15,15,10,0,-30, -30,5,15,20,20,15,5,-30, -30,0,15,20,20,15,0,-30, -30,5,10,15,15,10,5,-30, -40,-20,0,5,5,0,-20,-40, -50,-40,-30,-30,-30,-30,-40,-50],
+    b: [-20,-10,-10,-10,-10,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,10,10,5,0,-10, -10,5,5,10,10,5,5,-10, -10,0,10,10,10,10,0,-10, -10,10,10,10,10,10,10,-10, -10,5,0,0,0,0,5,-10, -20,-10,-10,-10,-10,-10,-10,-20],
+    r: [0,0,0,0,0,0,0,0, 5,10,10,10,10,10,10,5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, -5,0,0,0,0,0,0,-5, 0,0,0,5,5,0,0,0],
+    q: [-20,-10,-10,-5,-5,-10,-10,-20, -10,0,0,0,0,0,0,-10, -10,0,5,5,5,5,0,-10, -5,0,5,5,5,5,0,-5, 0,0,5,5,5,5,0,-5, -10,5,5,5,5,5,0,-10, -10,0,5,0,0,0,0,-10, -20,-10,-10,-5,-5,-10,-10,-20],
+    k: [-30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -30,-40,-40,-50,-50,-40,-40,-30, -20,-30,-30,-40,-40,-30,-30,-20, -10,-20,-20,-20,-20,-20,-20,-10, 20,20,0,0,0,0,20,20, 20,30,10,0,0,10,30,20],
+  };
+  const KEND = [-50,-40,-30,-20,-20,-30,-40,-50, -30,-20,-10,0,0,-10,-20,-30, -30,-10,20,30,30,20,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,30,40,40,30,-10,-30, -30,-10,20,30,30,20,-10,-30, -30,-30,0,0,0,0,-30,-30, -50,-30,-30,-30,-30,-30,-30,-50];
+  function evaluate(s) { // from the side to move's point of view
+    const b = s.b; let sc = 0, heavy = 0;
+    for (let i = 0; i < 64; i++) { const p = b[i]; if (p && p !== 'P' && p !== 'p' && p !== 'K' && p !== 'k') heavy += VAL[p.toLowerCase()]; }
+    const end = heavy <= 1300;
+    for (let i = 0; i < 64; i++) {
+      const p = b[i]; if (!p) continue;
+      const t = p.toLowerCase(), w = p !== t, idx = w ? i : i ^ 56;
+      const v = VAL[t] + (t === 'k' && end ? KEND[idx] : PST[t][idx]);
+      sc += w ? v : -v;
+    }
+    return s.turn === 'w' ? sc : -sc;
+  }
+  const mscore = m => (m.cap ? 10000 + 10 * VAL[m.cap.toLowerCase()] - VAL[m.p.toLowerCase()] : 0) + (m.promo ? 9000 + VAL[m.promo] : 0);
+  const order = ms => ms.sort((a, b) => mscore(b) - mscore(a));
+  let deadline = 0, stop = false, nodes = 0;
+  function qs(s, a, beta, depth) {
+    const stand = evaluate(s);
+    if (stand >= beta) return beta;
+    if (stand > a) a = stand;
+    if (depth < -8) return a;
+    for (const m of order(pseudo(s, true))) {
+      const n = legalAfter(s, m); if (!n) continue;
+      const v = -qs(n, -beta, -a, depth - 1);
+      if (v >= beta) return beta;
+      if (v > a) a = v;
+    }
+    return a;
+  }
+  function nega(s, d, a, beta, ply) {
+    if ((++nodes & 1023) === 0 && Date.now() > deadline) stop = true;
+    if (stop) return 0;
+    if (s.half >= 100) return 0;
+    if (d <= 0) return qs(s, a, beta, 0);
+    let any = false, best = -INF;
+    for (const m of order(pseudo(s))) {
+      const n = legalAfter(s, m); if (!n) continue;
+      any = true;
+      const v = -nega(n, d - 1, -beta, -a, ply + 1);
+      if (stop) return 0;
+      if (v > best) best = v;
+      if (v > a) a = v;
+      if (a >= beta) break;
+    }
+    if (!any) return inCheck(s, s.turn) ? -MATE + ply : 0;
+    return best;
+  }
+  // difficulty: search depth, random jitter (centipawns) on root moves, time budget (ms)
+  const LV = [{d: 1, j: 140, ms: 600}, {d: 3, j: 18, ms: 1500}, {d: 5, j: 0, ms: 2500}];
+  function think(s, lvl) {
+    const L = LV[lvl] || LV[1];
+    deadline = Date.now() + L.ms; stop = false; nodes = 0;
+    let root = order(legal(s));
+    if (!root.length) return null;
+    let best = root[0];
+    for (let d = 1; d <= L.d; d++) {
+      let alpha = -INF, cand = null, candV = -INF;
+      for (const m of root) {
+        const v = -nega(make(s, m), d - 1, -INF, -(alpha - L.j), 1);
+        if (stop) break;
+        const jv = v + Math.random() * L.j;
+        if (v > alpha) alpha = v;
+        if (jv > candV) { candV = jv; cand = m; }
+      }
+      if (stop && d > 1) break; // an unfinished depth: keep the last complete answer
+      if (cand) best = cand;
+      root = [best, ...root.filter(m => m !== best)];
+      if (stop || alpha >= MATE - 100) break;
+    }
+    return {f: best.f, t: best.t, promo: best.promo || null};
+  }
+  return {START, VAL, col, SQ, fromFEN, key, kingSq, legal, make, inCheck, status, san, perft, think};
+}
+const E = Engine();
+
+// ---------- constants & state ----------
+const cv = document.getElementById('c'), ctx = cv.getContext('2d'), screen = document.getElementById('screen');
+const $ = id => document.getElementById(id);
+const hud = {turn: $('turn'), move: $('move'), last: $('last'), mat: $('mat')}, hudCache = {};
+const WH = 540, S = 54, BW = S * 8; // world height, square size, board width (world units)
+const C = {bg:'#0d0f12', grid:'#ffffff0b', ink:'#c9d1d9', dim:'#5c6370', soft:'#8b949e', orange:'#d97757', cyan:'#5fd7d7', green:'#87d75f', red:'#ff5f5f', wall:'#4b525c', yellow:'#e5c07b', magenta:'#c678dd'};
+const FONT = '"JetBrains Mono",ui-monospace,Consolas,monospace';
+const reduced = matchMedia('(prefers-reduced-motion: reduce)').matches;
+const NAME = {w: 'claude.exe', b: 'chatgpt.exe'}, SHORT = {w: 'claude', b: 'chatgpt'};
+const DIFFS = ['easy', 'normal', 'hard'];
+const ARCADE = '../index.html#games'; // the arcade hub's game select
+
+const MIN_VIEW_W = 500; // board + rank/file labels
+let scale = 1, dpr = 1, viewW = 1000, offY = 0;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = screen.clientWidth, h = screen.clientHeight;
+  if (!w || !h) return;
+  cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+  scale = Math.min(h / WH, w / MIN_VIEW_W); viewW = w / scale;
+  offY = (h - WH * scale) / 2;
+  spriteCache.clear(); boardCache = null;
+}
+// board on the left with a side panel when wide; centred with a button row when narrow
+function layout() {
+  const wide = viewW >= 860;
+  const bx = wide ? Math.round(Math.max(40, (viewW - BW - 390) / 2 + 14)) : Math.round((viewW - BW) / 2 + 6);
+  return {wide, bx, by: 40, px: bx + BW + 44};
+}
+
+// ---------- storage ----------
+function load(k, def) { try { const v = localStorage.getItem(k); return v === null ? def : JSON.parse(v); } catch (e) { return def; } }
+function save(k, v) { try { localStorage.setItem(k, JSON.stringify(v)); } catch (e) {} }
+let muted = !!load('claude-chess-mute', false);
+const opts = (o => ({diff: [0, 1, 2].includes(o && o.diff) ? o.diff : 1, side: o && o.side === 'b' ? 'b' : 'w'}))(load('claude-chess-opts', null));
+const rec = (r => { const n = v => Number.isInteger(v) && v >= 0 ? v : 0; return {w: n(r && r.w), l: n(r && r.l), d: n(r && r.d)}; })(load('claude-chess-record', null));
+
+// ---------- audio ----------
+let actx = null;
+function audio() {
+  if (!actx) { try { actx = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) { return; } }
+  if (actx.state === 'suspended') actx.resume().catch(() => {});
+}
+function tone(f, dur, type, vol, f2, delay) {
+  if (muted || !actx) return;
+  const t = actx.currentTime + (delay || 0), o = actx.createOscillator(), g = actx.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(f, t);
+  if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + dur);
+  g.gain.setValueAtTime(vol || 0.04, t); g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+  o.connect(g); g.connect(actx.destination); o.start(t); o.stop(t + dur + 0.02);
+}
+const sfx = {
+  pick: () => tone(520, 0.03, 'triangle', 0.04),
+  move: () => tone(330, 0.06, 'square', 0.03, 300),
+  capture: () => { tone(220, 0.1, 'sawtooth', 0.03, 110); tone(660, 0.05, 'square', 0.025); },
+  castle: () => { tone(392, 0.05, 'square', 0.03); tone(523, 0.06, 'square', 0.03, 0, 0.07); },
+  check: () => { tone(880, 0.07, 'square', 0.035); tone(660, 0.1, 'square', 0.035, 0, 0.08); },
+  promote: () => [523, 659, 784, 1047].forEach((f, i) => tone(f, 0.08, 'square', 0.035, 0, i * 0.06)),
+  win: () => [392, 523, 659, 784, 1047].forEach((f, i) => tone(f, 0.12, 'triangle', 0.05, 0, i * 0.09)),
+  lose: () => tone(440, 0.7, 'sawtooth', 0.05, 55),
+  draw: () => [523, 440, 523].forEach((f, i) => tone(f, 0.12, 'triangle', 0.045, 0, i * 0.12)),
+  bad: () => tone(140, 0.08, 'square', 0.03),
+  undo: () => tone(600, 0.06, 'triangle', 0.04, 300),
+  menu: () => tone(660, 0.03, 'square', 0.03),
+};
+function toggleMute() { muted = !muted; save('claude-chess-mute', muted); if (!muted) { audio(); sfx.menu(); } }
+
+// ---------- pieces (pixel art) ----------
+// 16x16 bitmaps: '#' body, '+' accent, 'x' mid-tone (the knot's link lines). Each side stamps its motif (EMB) where EMB_AT says:
+// claude gets a little spark, chatgpt a little hex knot. Kings are generated: the claude starburst and the chatgpt knot.
+const BMP = {
+  p: ['................', '................', '......####......', '.....######.....', '.....######.....', '.....######.....', '......####......', '.....######.....',
+      '......####......', '......####......', '.....######.....', '....########....', '...##########...', '...##########...', '................', '................'],
+  r: ['................', '................', '...##..##..##...', '...##########...', '...##########...', '....########....', '....########....', '....########....',
+      '....########....', '....########....', '....########....', '...##########...', '..############..', '..############..', '................', '................'],
+  b: ['.......##.......', '......####......', '.....######.....', '....########....', '....########....', '....########....', '....########....', '.....######.....',
+      '......####......', '.....######.....', '......####......', '.....######.....', '...##########...', '...##########...', '................', '................'],
+  q: ['.#.....##.....#.', '.##...####...##.', '.###.######.###.', '..############..', '..############..', '...##########...', '...##########...', '....########....',
+      '....########....', '....########....', '.....######.....', '...##########...', '..############..', '..############..', '................', '................'],
+  n: ['......#.#.......', '.....######.....', '....########....', '...##+#######...', '..###########...', '.####...######..', '.###....######..', '........######..',
+      '.......#######..', '......########..', '.....#########..', '....##########..', '...###########..', '..############..', '................', '................'],
+};
+const EMB = {
+  w6: ['..##..', '#.##.#', '.####.', '.####.', '#.##.#', '..##..'], b6: ['.####.', '##..##', '#.##.#', '#.##.#', '##..##', '.####.'],
+  w4: ['#..#', '.##.', '.##.', '#..#'], b4: ['.##.', '#..#', '#..#', '.##.'],
+};
+const EMB_AT = {p: [6, 3, 4], n: [9, 8, 4], b: [5, 2, 6], r: [5, 5, 6], q: [5, 3, 6]}; // x, y, size
+const PAL = {
+  w: {body: '#d97757', light: '#f0a585', shade: '#a9533a', accent: '#fff1e6', mid: '#a9533a', line: '#2b1209'},
+  b: {body: '#16191e', light: '#2b3038', shade: '#0a0b0d', accent: '#c9d1d9', mid: '#7d8590', line: '#d0d7de'},
+};
+function segDist(px, py, ax, ay, bx, by) {
+  const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((px - ax) * dx + (py - ay) * dy) / (dx * dx + dy * dy)));
+  return Math.hypot(px - ax - t * dx, py - ay - t * dy);
+}
+function kingGrid(side) {
+  const g = [], cx = 8, cy = 8; // the kings are the two icons, filling the whole grid
+  for (let y = 0; y < 16; y++) {
+    let row = '';
+    for (let x = 0; x < 16; x++) {
+      const px = x + 0.5, py = y + 0.5;
+      let ch = '.';
+      if (side === 'w') { // the claude star: 8 teardrop spokes (like the ✻ glyph) around a small core
+        if (Math.hypot(px - cx, py - cy) < 1.7) ch = '#';
+        for (let k = 0; k < 8 && ch === '.'; k++) {
+          const a = k * Math.PI / 4, L = k % 2 ? 7.4 : 7.9, ux = Math.sin(a), uy = -Math.cos(a);
+          const along = (px - cx) * ux + (py - cy) * uy, across = Math.abs((px - cx) * uy - (py - cy) * ux);
+          if (along > 0 && along < L && across < 0.5 + 0.9 * along / L) ch = '#';
+        }
+      } else { // the chatgpt knot: six lobes around a hexagonal hole, crossed by pinwheel link lines
+        const d = Math.hypot(px - cx, py - cy);
+        let inLobe = false;
+        for (let k = 0; k < 6; k++) { const a = k * Math.PI / 3 + Math.PI / 6; if (Math.hypot(px - cx - Math.cos(a) * 4.1, py - cy - Math.sin(a) * 4.1) < 3.4) inLobe = true; }
+        if (inLobe && d > 2.3) {
+          ch = '#';
+          for (let k = 0; k < 6; k++) {
+            const a = k * Math.PI / 3, sx = cx + Math.cos(a) * 2.3, sy = cy + Math.sin(a) * 2.3;
+            if (segDist(px, py, sx, sy, sx - Math.sin(a) * 5.4, sy + Math.cos(a) * 5.4) < 0.5) ch = 'x';
+          }
+        }
+      }
+      row += ch;
+    }
+    g.push(row);
+  }
+  return g;
+}
+const gridCache = {};
+function pieceGrid(t, side) {
+  const k = t + side;
+  if (gridCache[k]) return gridCache[k];
+  let g;
+  if (t === 'k') g = kingGrid(side).map(r => [...r]);
+  else {
+    g = BMP[t].map(r => [...r]);
+    const [ex, ey, n] = EMB_AT[t], e = EMB[side + n];
+    for (let y = 0; y < n; y++) for (let x = 0; x < n; x++) if (e[y][x] === '#' && g[ey + y][ex + x] === '#') g[ey + y][ex + x] = '+';
+  }
+  return (gridCache[k] = g);
+}
+const spriteCache = new Map();
+function sprite(t, side, px) { // an 18x18-cell canvas (1 cell of outline room), px device pixels per cell
+  const k = t + side + px;
+  if (spriteCache.has(k)) return spriteCache.get(k);
+  const g = pieceGrid(t, side), P = PAL[side], c = document.createElement('canvas');
+  c.width = c.height = 18 * px;
+  const x2 = c.getContext('2d'), at = (x, y) => (y >= 0 && y < 16 && x >= 0 && x < 16) ? g[y][x] : '.';
+  for (let y = -1; y <= 16; y++) for (let x = -1; x <= 16; x++) {
+    const ch = at(x, y);
+    let colr = null;
+    if (ch === '.') { for (let dy = -1; dy <= 1 && !colr; dy++) for (let dx = -1; dx <= 1; dx++) if (at(x + dx, y + dy) !== '.') { colr = P.line; break; } }
+    else if (ch === '+') colr = P.accent;
+    else if (ch === 'x') colr = P.mid;
+    else colr = at(x + 1, y) === '.' || at(x, y + 1) === '.' ? P.shade : at(x - 1, y) === '.' || at(x, y - 1) === '.' ? P.light : P.body;
+    if (colr) { x2.fillStyle = colr; x2.fillRect((x + 1) * px, (y + 1) * px, px, px); }
+  }
+  spriteCache.set(k, c);
+  return c;
+}
+// draw piece type t ('pnbrqk') of side ('w'|'b') centred at world (x, y), about `size` world units across
+function drawPiece(t, side, x, y, size) {
+  const k = scale * dpr, px = Math.max(1, Math.round(size * k / 18)), w = 18 * px / k;
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(sprite(t, side, px), x - w / 2, y - w / 2, w, w);
+}
+
+// ---------- game state ----------
+let state = 'menu', mode = 'ai', menuSel = 0, menuT = 0, uiHits = [], mouse = null;
+let g = null, sel = -1, cursor = -1, kbd = false, flipped = false, drag = null, promo = null, anim = null, resignArm = 0, overT = 0;
+let parts = [];
+let worker = null, aiReq = 0, thinking = null, aiDone = null;
+const other = c => c === 'w' ? 'b' : 'w';
+
+function newGame() {
+  const s = E.fromFEN(E.START);
+  return {s, hist: [], keys: [E.key(s)], legal: E.legal(s), result: null, recorded: false};
+}
+function begin(m) {
+  cancelAI();
+  mode = m; g = newGame(); state = 'play';
+  flipped = m === 'ai' && opts.side === 'b';
+  sel = -1; cursor = -1; drag = null; promo = null; anim = null; resignArm = 0; parts = [];
+  updateAria();
+}
+function toMenu() { cancelAI(); g = newGame(); state = 'menu'; menuT = 0; sel = -1; promo = null; drag = null; anim = null; flipped = false; updateAria(); }
+function pause() { if (state === 'play') { state = 'paused'; drag = null; } }
+function resume() { if (state === 'paused') state = 'play'; }
+function exitToArcade() { location.href = ARCADE; }
+const humanTurn = () => mode === '2p' || g.s.turn === opts.side;
+const canMove = () => state === 'play' && !g.result && !promo && humanTurn() && !thinking;
+
+function play(m) {
+  const s = g.s, sn = E.san(s, m, g.legal), n = E.make(s, m);
+  g.hist.push({s, m, san: sn}); g.s = n; g.keys.push(E.key(n)); g.legal = E.legal(n);
+  anim = reduced ? null : {m, t: 0};
+  if (m.cap) burst(m.flag === 'e' ? m.t + (s.turn === 'w' ? 8 : -8) : m.t, E.col(m.cap));
+  const chk = E.inCheck(n, n.turn);
+  if (chk) sfx.check(); else if (m.promo) sfx.promote(); else if (m.cap) sfx.capture(); else if (m.flag === 'K' || m.flag === 'Q') sfx.castle(); else sfx.move();
+  sel = -1; promo = null; resignArm = 0;
+  const st = E.status(n, g.keys);
+  if (st) finish(st, st === 'mate' ? s.turn : null);
+  updateAria();
+}
+function finish(st, winner) {
+  g.result = {st, winner}; state = 'over'; overT = 0; sel = -1; promo = null;
+  if (mode === 'ai' && !g.recorded) {
+    g.recorded = true;
+    if (!winner) rec.d++; else if (winner === opts.side) rec.w++; else rec.l++;
+    save('claude-chess-record', rec);
+  }
+  if (!winner) sfx.draw(); else if (mode === 'ai' && winner !== opts.side) sfx.lose(); else sfx.win();
+}
+function tryMove(f, t) {
+  const ms = g.legal.filter(m => m.f === f && m.t === t);
+  if (!ms.length) return false;
+  sel = -1;
+  if (ms.length > 1) { promo = {f, t, ms: 'qrbn'.split('').map(q => ms.find(m => m.promo === q)), i: 0}; sfx.pick(); }
+  else play(ms[0]);
+  return true;
+}
+function choosePromo(i) { const m = promo.ms[i]; promo = null; play(m); }
+function undo() {
+  if (!g.hist.length) { sfx.bad(); return; }
+  cancelAI();
+  const pop = () => { const h = g.hist.pop(); g.s = h.s; g.keys.pop(); };
+  pop();
+  if (mode === 'ai') while (g.hist.length && g.s.turn !== opts.side) pop();
+  g.legal = E.legal(g.s); g.result = null; state = 'play';
+  sel = -1; promo = null; anim = null; drag = null; resignArm = 0;
+  sfx.undo(); updateAria();
+}
+function resign() {
+  if (state !== 'play' || g.result) return;
+  if (resignArm <= 0) { resignArm = 2.5; sfx.bad(); return; }
+  const loser = mode === 'ai' ? opts.side : g.s.turn;
+  cancelAI(); finish('resign', other(loser));
+}
+function flip() { flipped = !flipped; sfx.menu(); }
+function burst(sq, side) {
+  const {x, y} = sqCenter(sq), colr = side === 'w' ? C.orange : C.ink;
+  for (let i = 0; i < 14; i++) { const a = Math.random() * 6.28, sp = 60 + Math.random() * 180; parts.push({x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp - 80, life: 0.4 + Math.random() * 0.4, col: colr, ch: Math.random() < 0.5 ? '*' : '·'}); }
+}
+
+// ---------- computer opponent ----------
+// Runs in a Web Worker built from Engine's own source; falls back to the main thread if workers are unavailable.
+try {
+  const src = `const E=(${Engine.toString()})();onmessage=e=>{const d=e.data;postMessage({id:d.id,m:E.think(d.s,d.lvl)});};`;
+  worker = new Worker(URL.createObjectURL(new Blob([src], {type: 'text/javascript'})));
+  worker.onmessage = e => { if (thinking && e.data.id === thinking.id) aiDone = e.data; };
+  worker.onerror = e => { e.preventDefault(); worker = null; if (thinking) thinkHere(thinking.id, thinking.s, thinking.lvl); };
+} catch (e) { worker = null; }
+function thinkHere(id, s, lvl) { setTimeout(() => { if (thinking && thinking.id === id) aiDone = {id, m: E.think(s, lvl)}; }, 30); }
+function startAI() {
+  const id = ++aiReq;
+  thinking = {id, t: 0, s: g.s, lvl: opts.diff};
+  if (worker) worker.postMessage({id, s: g.s, lvl: opts.diff}); else thinkHere(id, g.s, opts.diff);
+}
+function cancelAI() { aiReq++; thinking = null; aiDone = null; }
+
+// ---------- board geometry ----------
+function sqCenter(sq) {
+  const {bx, by} = layout(), f = sq & 7, r = sq >> 3, c = flipped ? 7 - f : f, w = flipped ? 7 - r : r;
+  return {x: bx + c * S + S / 2, y: by + w * S + S / 2};
+}
+function sqAt(x, y) {
+  const {bx, by} = layout(), c = Math.floor((x - bx) / S), w = Math.floor((y - by) / S);
+  if (c < 0 || c > 7 || w < 0 || w > 7) return -1;
+  return (flipped ? 7 - w : w) * 8 + (flipped ? 7 - c : c);
+}
+function moveCursor(dc, dw) { // in screen directions
+  kbd = true;
+  if (cursor < 0) { cursor = g.s.turn === 'w' ? 52 : 12; return; }
+  let c = cursor & 7, w = cursor >> 3;
+  if (flipped) { c = 7 - c; w = 7 - w; }
+  c = Math.max(0, Math.min(7, c + dc)); w = Math.max(0, Math.min(7, w + dw));
+  if (flipped) { c = 7 - c; w = 7 - w; }
+  cursor = w * 8 + c;
+  sfx.menu();
+}
+function clickSquare(sq) { // tap/keyboard select-then-place
+  if (!canMove() || sq < 0) return;
+  if (sel >= 0 && sq !== sel && tryMove(sel, sq)) return;
+  const p = g.s.b[sq];
+  if (p && E.col(p) === g.s.turn && sq !== sel) { sel = sq; sfx.pick(); }
+  else { if (sel >= 0 && sq !== sel) sfx.bad(); sel = -1; }
+}
+
+// ---------- menu ----------
+const MENU_ROWS = 6;
+function changeOpt(row, dlt) {
+  if (row === 2) opts.diff = (opts.diff + dlt + 3) % 3;
+  else if (row === 3) opts.side = other(opts.side);
+  else return;
+  save('claude-chess-opts', opts); sfx.menu();
+}
+function activate(i) {
+  sfx.menu();
+  if (i === 0) begin('ai');
+  else if (i === 1) begin('2p');
+  else if (i === 2 || i === 3) changeOpt(i, 1);
+  else if (i === 4) toggleMute();
+  else exitToArcade();
+}
+
+// ---------- input ----------
+addEventListener('keydown', e => {
+  audio();
+  const k = e.code;
+  if (k === 'Space' || k.startsWith('Arrow')) e.preventDefault();
+  if (k === 'KeyM') { if (!e.repeat) toggleMute(); return; } // mute works on every screen
+  if (state === 'menu') {
+    if (e.repeat && k !== 'ArrowLeft' && k !== 'ArrowRight') return;
+    if (k === 'ArrowUp' || k === 'KeyW') { menuSel = (menuSel + MENU_ROWS - 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'ArrowDown' || k === 'KeyS') { menuSel = (menuSel + 1) % MENU_ROWS; sfx.menu(); }
+    else if (k === 'ArrowLeft' || k === 'KeyA') changeOpt(menuSel, -1);
+    else if (k === 'ArrowRight' || k === 'KeyD') changeOpt(menuSel, 1);
+    else if (k === 'Escape') exitToArcade();
+    else if (k === 'Space' || k === 'Enter') activate(menuSel);
+    return;
+  }
+  if (e.repeat && !k.startsWith('Arrow') && !['KeyW', 'KeyA', 'KeyS', 'KeyD'].includes(k)) return;
+  if (state === 'paused') {
+    if (['KeyP', 'Escape', 'Space', 'Enter'].includes(k)) resume(); else if (k === 'KeyQ') toMenu();
+    return;
+  }
+  if (state === 'over') {
+    if (k === 'Space' || k === 'Enter') begin(mode);
+    else if (k === 'Escape' || k === 'KeyQ') toMenu();
+    else if (k === 'KeyU') undo();
+    else if (k === 'KeyF') flip();
+    return;
+  }
+  if (state !== 'play') return;
+  if (promo) {
+    const idx = {KeyQ: 0, KeyR: 1, KeyB: 2, KeyN: 3, Digit1: 0, Digit2: 1, Digit3: 2, Digit4: 3}[k];
+    if (idx !== undefined) choosePromo(idx);
+    else if (k === 'ArrowUp' || k === 'KeyW' || k === 'ArrowLeft' || k === 'KeyA') { promo.i = (promo.i + 3) % 4; sfx.menu(); }
+    else if (k === 'ArrowDown' || k === 'KeyS' || k === 'ArrowRight' || k === 'KeyD') { promo.i = (promo.i + 1) % 4; sfx.menu(); }
+    else if (k === 'Space' || k === 'Enter') choosePromo(promo.i);
+    else if (k === 'Escape') { promo = null; sfx.menu(); }
+    return;
+  }
+  if (k === 'ArrowUp' || k === 'KeyW') moveCursor(0, -1);
+  else if (k === 'ArrowDown' || k === 'KeyS') moveCursor(0, 1);
+  else if (k === 'ArrowLeft' || k === 'KeyA') moveCursor(-1, 0);
+  else if (k === 'ArrowRight' || k === 'KeyD') moveCursor(1, 0);
+  else if (k === 'Space' || k === 'Enter') { kbd = true; if (cursor < 0) moveCursor(0, 0); else clickSquare(cursor); }
+  else if (k === 'Escape') { if (sel >= 0) { sel = -1; sfx.menu(); } else pause(); }
+  else if (k === 'KeyP') pause();
+  else if (k === 'KeyU') undo();
+  else if (k === 'KeyF') flip();
+  else if (k === 'KeyR') resign();
+});
+function worldPos(e) { const r = cv.getBoundingClientRect(); return {x: (e.clientX - r.left) / scale, y: (e.clientY - r.top - offY) / scale}; }
+function hitAt(x, y) { for (let i = uiHits.length - 1; i >= 0; i--) { const h = uiHits[i]; if (x >= h.x && x <= h.x + h.w && y >= h.y - h.h / 2 && y <= h.y + h.h / 2) return h; } return null; }
+screen.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  e.preventDefault(); audio();
+  const pos = worldPos(e); mouse = pos; kbd = false;
+  const h = hitAt(pos.x, pos.y);
+  if (h) { h.act(); return; }
+  if (state === 'paused') { resume(); return; }
+  if (state !== 'play') return;
+  if (promo) { promo = null; sfx.menu(); return; } // a click off the picker cancels it
+  const sq = sqAt(pos.x, pos.y);
+  if (!canMove()) return;
+  if (sq < 0) { sel = -1; return; }
+  if (sel >= 0 && sq !== sel && tryMove(sel, sq)) return;
+  const p = g.s.b[sq];
+  if (p && E.col(p) === g.s.turn) {
+    const wasSel = sq === sel;
+    if (!wasSel) sfx.pick();
+    sel = sq; drag = {sq, x0: pos.x, y0: pos.y, active: false, wasSel, pid: e.pointerId};
+    try { screen.setPointerCapture(e.pointerId); } catch (err) {}
+  } else { if (sel >= 0) sfx.bad(); sel = -1; }
+});
+screen.addEventListener('pointermove', e => {
+  const pos = worldPos(e); mouse = pos;
+  if (drag && drag.pid === e.pointerId && !drag.active && Math.hypot(pos.x - drag.x0, pos.y - drag.y0) > 6) drag.active = true;
+  const h = hitAt(pos.x, pos.y);
+  if (h && h.row !== undefined && h.row !== menuSel && state === 'menu') { menuSel = h.row; sfx.menu(); }
+  let cur = 'default';
+  if (drag && drag.active) cur = 'grabbing';
+  else if (h) cur = 'pointer';
+  else if (state === 'play' && canMove()) {
+    const sq = sqAt(pos.x, pos.y), p = sq >= 0 ? g.s.b[sq] : null;
+    if ((p && E.col(p) === g.s.turn) || (sel >= 0 && g.legal.some(m => m.f === sel && m.t === sq))) cur = 'pointer';
+  }
+  screen.style.cursor = cur;
+});
+screen.addEventListener('pointerleave', () => { if (!drag) mouse = null; });
+function endDrag(e) {
+  if (!drag || drag.pid !== e.pointerId) return;
+  const d = drag; drag = null;
+  if (d.active) { const sq = sqAt(mouse.x, mouse.y); if (sq !== d.sq && sq >= 0 && !tryMove(d.sq, sq)) sfx.bad(); }
+  else if (d.wasSel) sel = -1;
+}
+screen.addEventListener('pointerup', endDrag);
+screen.addEventListener('pointercancel', e => { if (drag && drag.pid === e.pointerId) drag = null; });
+addEventListener('blur', pause);
+document.addEventListener('visibilitychange', () => { if (document.hidden) pause(); });
+
+// ---------- drawing ----------
+function text(s, x, y, col, size, align, glow, bold) {
+  ctx.font = `${bold ? '700 ' : ''}${size}px ${FONT}`; ctx.fillStyle = col; ctx.textAlign = align || 'left';
+  if (glow) { ctx.shadowColor = col; ctx.shadowBlur = glow; }
+  ctx.fillText(s, x, y);
+  if (glow) ctx.shadowBlur = 0;
+}
+function box(x, y, w, h) { ctx.fillStyle = '#0d0f12f2'; ctx.fillRect(x, y, w, h); ctx.strokeStyle = '#ffffff22'; ctx.lineWidth = 1; ctx.strokeRect(x + 0.5, y + 0.5, w - 1, h - 1); }
+function hovered(x, y, w, h) { return mouse && mouse.x >= x && mouse.x <= x + w && Math.abs(mouse.y - y) <= h / 2; }
+function button(label, x, y, act, align, size, col) {
+  size = size || 14; ctx.font = `700 ${size}px ${FONT}`;
+  const w = ctx.measureText(label).width + 22, h = size + 16;
+  const bx = align === 'right' ? x - w : align === 'center' ? x - w / 2 : x;
+  const hov = hovered(bx, y, w, h);
+  if (hov) { ctx.fillStyle = '#d9775726'; ctx.fillRect(bx, y - h / 2, w, h); ctx.strokeStyle = C.orange; ctx.lineWidth = 1; ctx.strokeRect(bx + 0.5, y - h / 2 + 0.5, w - 1, h - 1); }
+  text(label, bx + w / 2, y, hov ? '#ffffff' : (col || C.ink), size, 'center', hov ? 8 : 0, true);
+  uiHits.push({x: bx, y, w, h, act});
+  return w;
+}
+function buttonRow(list, cx, y, size) { // centred row of [label, act, colour]
+  ctx.font = `700 ${size}px ${FONT}`;
+  const ws = list.map(b => ctx.measureText(b[0]).width + 22), gap = 8, total = ws.reduce((a, b) => a + b, 0) + gap * (list.length - 1);
+  let x = cx - total / 2;
+  list.forEach((b, i) => { button(b[0], x, y, b[1], 'left', size, b[2]); x += ws[i] + gap; });
+}
+
+let boardCache = null; // the static black-and-white squares, rendered once per size in device pixels
+function boardImage() {
+  const k = scale * dpr;
+  if (boardCache && boardCache.k === k) return boardCache.c;
+  const c = document.createElement('canvas'), n = Math.round(BW * k);
+  c.width = c.height = n;
+  const x = c.getContext('2d'), q = n / 8, dot = Math.max(1, Math.round(k));
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    const x0 = Math.round(f * q), y0 = Math.round(r * q), x1 = Math.round((f + 1) * q), y1 = Math.round((r + 1) * q);
+    const light = (r + f) % 2 === 0;
+    x.fillStyle = light ? '#c9d1d9' : '#101215'; x.fillRect(x0, y0, x1 - x0, y1 - y0);
+    x.fillStyle = light ? '#00000012' : '#ffffff14'; // a faint terminal dither
+    const step = Math.max(3, Math.round(6 * k));
+    for (let yy = y0 + step / 2; yy < y1 - 1; yy += step) for (let xx = x0 + step / 2 + ((yy - y0) / step % 2 ? step / 2 : 0); xx < x1 - 1; xx += step) x.fillRect(Math.round(xx), Math.round(yy), dot, dot);
+  }
+  boardCache = {k, c};
+  return c;
+}
+
+function drawBoard(time) {
+  const {bx, by} = layout();
+  ctx.fillStyle = C.wall; ctx.fillRect(bx - 4, by - 4, BW + 8, BW + 8);
+  ctx.fillStyle = '#08090b'; ctx.fillRect(bx - 2, by - 2, BW + 4, BW + 4);
+  ctx.imageSmoothingEnabled = false;
+  ctx.drawImage(boardImage(), bx, by, BW, BW);
+  // coordinates
+  for (let i = 0; i < 8; i++) {
+    text('abcdefgh'[flipped ? 7 - i : i], bx + i * S + S / 2, by + BW + 14, C.soft, 11, 'center');
+    text(String(flipped ? i + 1 : 8 - i), bx - 13, by + i * S + S / 2, C.soft, 11, 'center');
+  }
+  if (!g) return;
+  const sqRect = sq => { const c = sqCenter(sq); return [c.x - S / 2, c.y - S / 2]; };
+  // last move
+  const last = g.hist.length ? g.hist[g.hist.length - 1].m : null;
+  if (last) for (const sq of [last.f, last.t]) { const [x, y] = sqRect(sq); ctx.fillStyle = '#e5c07b55'; ctx.fillRect(x, y, S, S); }
+  // king in check
+  if (state !== 'menu' && E.inCheck(g.s, g.s.turn)) {
+    const c = sqCenter(E.kingSq(g.s.b, g.s.turn)), pulse = reduced ? 1 : 0.8 + 0.2 * Math.sin(time * 6);
+    const gr = ctx.createRadialGradient(c.x, c.y, 2, c.x, c.y, S * 0.62);
+    gr.addColorStop(0, `rgba(255,95,95,${0.95 * pulse})`); gr.addColorStop(1, 'rgba(255,95,95,0)');
+    ctx.fillStyle = gr; ctx.fillRect(c.x - S / 2, c.y - S / 2, S, S);
+  }
+  // selection + legal targets
+  if (sel >= 0) {
+    const [x, y] = sqRect(sel);
+    ctx.fillStyle = '#d9775755'; ctx.fillRect(x, y, S, S);
+    ctx.strokeStyle = C.orange; ctx.lineWidth = 3; ctx.strokeRect(x + 1.5, y + 1.5, S - 3, S - 3);
+    const seen = new Set();
+    for (const m of g.legal) {
+      if (m.f !== sel || seen.has(m.t)) continue;
+      seen.add(m.t);
+      const c = sqCenter(m.t), hov = mouse && sqAt(mouse.x, mouse.y) === m.t;
+      ctx.fillStyle = C.cyan; ctx.strokeStyle = C.cyan;
+      if (g.s.b[m.t] || m.flag === 'e') { ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(c.x, c.y, S * 0.44, 0, 7); ctx.stroke(); }
+      else { ctx.beginPath(); ctx.arc(c.x, c.y, hov ? 9 : 6, 0, 7); ctx.fill(); }
+      if (hov) { ctx.lineWidth = 2; ctx.strokeRect(c.x - S / 2 + 1, c.y - S / 2 + 1, S - 2, S - 2); }
+    }
+  }
+  // pieces
+  const am = anim ? anim.m : null, u = anim ? 1 - Math.pow(1 - anim.t, 3) : 1;
+  const animFrom = {}; // destination square -> where it's sliding from (the mover, and the rook when castling)
+  if (am) {
+    animFrom[am.t] = am.f;
+    if (am.flag === 'K') animFrom[am.t - 1] = am.t + 1;
+    if (am.flag === 'Q') animFrom[am.t + 1] = am.t - 2;
+  }
+  const dragSq = drag && drag.active ? drag.sq : -1;
+  const pieceAt = (p, x, y, size) => drawPiece(p.toLowerCase(), E.col(p), x, y, size || S * 0.94);
+  for (let sq = 0; sq < 64; sq++) {
+    const p = g.s.b[sq];
+    if (!p || sq === dragSq) continue;
+    let c = sqCenter(sq);
+    if (animFrom[sq] !== undefined) { const a = sqCenter(animFrom[sq]); c = {x: a.x + (c.x - a.x) * u, y: a.y + (c.y - a.y) * u}; }
+    pieceAt(p, c.x, c.y);
+  }
+  // keyboard cursor
+  if (kbd && cursor >= 0 && state === 'play') {
+    const [x, y] = sqRect(cursor);
+    ctx.strokeStyle = C.green; ctx.lineWidth = 2; ctx.setLineDash([6, 4]); ctx.strokeRect(x + 3, y + 3, S - 6, S - 6); ctx.setLineDash([]);
+  }
+  if (dragSq >= 0 && mouse) pieceAt(g.s.b[dragSq], mouse.x, mouse.y, S * 1.08);
+  // capture particles
+  for (const q of parts) { ctx.globalAlpha = Math.max(0, q.life / 0.8); text(q.ch, q.x, q.y, q.col, 15, 'center'); }
+  ctx.globalAlpha = 1;
+}
+
+function drawPromo() {
+  const c = sqCenter(promo.t), down = c.y < WH / 2, x = c.x - S / 2;
+  const y0 = down ? c.y - S / 2 : c.y + S / 2 - 4 * S, side = g.s.turn;
+  ctx.fillStyle = '#000a'; ctx.fillRect(layout().bx, layout().by, BW, BW);
+  box(x - 4, y0 - 4, S + 8, 4 * S + 8);
+  'qrbn'.split('').forEach((t, i) => {
+    const y = y0 + i * S, hov = hovered(x, y + S / 2, S, S), on = i === promo.i || hov;
+    ctx.fillStyle = on ? '#d9775744' : '#1c1f24'; ctx.fillRect(x, y, S, S);
+    if (on) { ctx.strokeStyle = C.orange; ctx.lineWidth = 2; ctx.strokeRect(x + 1, y + 1, S - 2, S - 2); }
+    drawPiece(t, side, x + S / 2, y + S / 2, S * 0.9);
+    uiHits.push({x, y: y + S / 2, w: S, h: S, act: () => choosePromo(i)});
+  });
+}
+
+function card(side, y, L) {
+  const toMove = !g.result && g.s.turn === side && state !== 'menu', x = L.px;
+  const w = Math.min(340, viewW - x - 24);
+  if (toMove) { ctx.fillStyle = '#d977571a'; ctx.fillRect(x - 10, y - 26, w + 10, 52); ctx.fillStyle = C.orange; ctx.fillRect(x - 10, y - 26, 3, 52); }
+  drawPiece('k', side, x + 18, y - 2, 40);
+  const who = mode === 'ai' ? (side === opts.side ? '(you)' : `(cpu · ${DIFFS[opts.diff]})`) : side === 'w' ? '(player 1)' : '(player 2)';
+  text(NAME[side], x + 46, y - 9, toMove ? C.orange : C.ink, 15, 'left', 0, true);
+  text(who, x + 46 + 15 * 0.6 * NAME[side].length + 10, y - 9, C.soft, 12, 'left');
+  // what this side has taken
+  const start = {p: 8, n: 2, b: 2, r: 2, q: 1}, have = {p: 0, n: 0, b: 0, r: 0, q: 0}, them = other(side);
+  for (const p of g.s.b) if (p && E.col(p) === them && p.toLowerCase() !== 'k') have[p.toLowerCase()]++;
+  let cx = x + 52, any = false;
+  for (const t of 'qrbnp') for (let i = have[t]; i < start[t]; i++) { drawPiece(t, them, cx, y + 13, 18); cx += 12; any = true; }
+  if (!any) text(thinking && side !== opts.side && mode === 'ai' ? '' : 'captured: none', x + 46, y + 13, C.dim, 11, 'left');
+  if (thinking && toMove) text('thinking' + '.'.repeat(1 + Math.floor(Date.now() / 300) % 3), x + w - 6, y - 9, C.cyan, 12, 'right');
+}
+
+function drawPanel(L) {
+  const top = flipped ? 'w' : 'b', bottom = other(top);
+  card(top, L.by + 26, L);
+  card(bottom, L.by + BW - 26, L);
+  // move log
+  const x = L.px, y0 = L.by + 82;
+  text('$ tail moves.log', x, y0, C.green, 13, 'left');
+  const lines = [];
+  for (let i = 0; i < g.hist.length; i += 2) lines.push(`${String(i / 2 + 1).padStart(3)}. ${g.hist[i].san.padEnd(8)}${g.hist[i + 1] ? g.hist[i + 1].san : ''}`);
+  const fit = 13, shown = lines.slice(-fit);
+  if (!lines.length) text('(empty) no moves yet', x, y0 + 24, C.dim, 13, 'left');
+  shown.forEach((l, i) => text(l, x, y0 + 24 + i * 20, i === shown.length - 1 ? C.ink : C.soft, 13, 'left', 0, i === shown.length - 1));
+  if (state === 'play') buttonRow([['[U] undo', undo, C.soft], ['[F] flip', flip, C.soft], [resignArm > 0 ? '[R] sure?' : '[R] resign', resign, resignArm > 0 ? C.red : C.soft], ['[P] pause', pause, C.soft]], x + Math.min(340, viewW - x - 24) / 2, WH - 26, 12);
+}
+
+function statusLine() { // [text, colour]
+  if (state === 'menu') return null;
+  if (g.result) return [resultText().title + ' · ' + resultText().line, C.yellow];
+  if (resignArm > 0) return [`press R again to resign as ${SHORT[mode === 'ai' ? opts.side : g.s.turn]}`, C.red];
+  if (promo) return ['choose a promotion: Q R B N (or click)', C.cyan];
+  if (thinking) return [`${NAME[g.s.turn]} is thinking` + '.'.repeat(1 + Math.floor(Date.now() / 300) % 3), C.cyan];
+  const chk = E.inCheck(g.s, g.s.turn);
+  const who = mode === 'ai' ? (g.s.turn === opts.side ? 'your move' : `${NAME[g.s.turn]} to move`) : `${NAME[g.s.turn]} to move`;
+  return chk ? [`[warn] check · ${who}`, C.yellow] : [`$ ${who}`, g.s.turn === 'w' ? C.orange : C.ink];
+}
+function resultText() {
+  const r = g.result, titles = {mate: 'checkmate', stalemate: 'stalemate', fifty: '50-move rule', repetition: 'threefold repetition', material: 'insufficient material'};
+  const title = r.st === 'resign' ? `${SHORT[other(r.winner)]} resigned` : titles[r.st];
+  const line = r.winner ? `${NAME[r.winner]} wins (exit ${r.winner === 'w' ? 0 : 1})` : 'draw (exit 2)';
+  return {title, line};
+}
+
+function drawPlay(time) {
+  const L = layout();
+  drawBoard(time);
+  const st = statusLine();
+  if (st) text(st[0], L.bx - 4, 18, st[1], 13, 'left', 0, true);
+  if (L.wide) drawPanel(L);
+  else if (state === 'play') buttonRow([['[U] undo', undo, C.soft], ['[F] flip', flip, C.soft], [resignArm > 0 ? '[R] sure?' : '[R] resign', resign, resignArm > 0 ? C.red : C.soft], ['[P] pause', pause, C.soft]], L.bx + BW / 2, WH - 22, 12);
+  if (promo && state === 'play') drawPromo();
+  const cx = L.bx + BW / 2;
+  if (state === 'paused') {
+    const w = Math.min(BW - 20, 420);
+    box(cx - w / 2, 190, w, 150);
+    text('^Z', cx - w / 2 + 24, 220, C.ink, 15, 'left');
+    text('[1]+  Stopped    ./claude-chess', cx - w / 2 + 24, 248, C.yellow, 15, 'left');
+    buttonRow([['[P] resume', resume, C.orange], ['[Q] quit to menu', toMenu, C.soft]], cx, 302, 14);
+  } else if (state === 'over' && overT > 0.5) {
+    const r = g.result, w = Math.min(BW - 16, 420), {title, line} = resultText();
+    const good = !r.winner ? C.yellow : mode === 'ai' ? (r.winner === opts.side ? C.green : C.red) : C.orange;
+    box(cx - w / 2, 170, w, 196);
+    text(title, cx, 204, good, 22, 'center', 10, true);
+    text(line, cx, 236, C.ink, 14, 'center');
+    if (mode === 'ai') text(`record: ${rec.w}W ${rec.l}L ${rec.d}D`, cx, 262, C.yellow, 13, 'center');
+    buttonRow([['[space] rematch', () => begin(mode), C.orange], ['[esc] menu', toMenu, C.soft]], cx, 302, 14);
+    button('[U] undo', cx, 340, undo, 'center', 12, C.soft);
+  }
+}
+
+// block-letter logo, drawn from 5x5 bitmaps
+const GLYPHS = {
+  C: [' ####', '#    ', '#    ', '#    ', ' ####'], H: ['#   #', '#   #', '#####', '#   #', '#   #'],
+  E: ['#####', '#    ', '#### ', '#    ', '#####'], S: [' ####', '#    ', ' ### ', '    #', '#### '],
+};
+function drawLogo(y0) {
+  const word = 'CHESS', cols = word.length * 6 - 1, cw = Math.min(12, viewW * 0.5 / cols), ch = cw * 1.15;
+  const x0 = (viewW - cols * cw) / 2, reveal = menuT * 90;
+  let cx = 0;
+  for (const L of word) {
+    GLYPHS[L].forEach((row, ry) => [...row].forEach((c, rx) => {
+      if (c !== '#' || cx + rx > reveal) return;
+      const x = x0 + (cx + rx) * cw, y = y0 + ry * ch;
+      ctx.fillStyle = '#7a3b26'; ctx.fillRect(x + cw * 0.3, y + ch * 0.3, cw - 1, ch - 1);
+      ctx.fillStyle = C.orange; ctx.fillRect(x, y, cw - 1, ch - 1);
+    }));
+    cx += 6;
+  }
+  const kx = cols * cw / 2 + 56, bob = reduced ? 0 : Math.sin(menuT * 2) * 3;
+  drawPiece('k', 'w', viewW / 2 - kx, y0 + 2.5 * ch + bob, 64);
+  drawPiece('k', 'b', viewW / 2 + kx, y0 + 2.5 * ch - bob, 64);
+  return y0 + 5 * ch;
+}
+function drawMenu() {
+  const yEnd = drawLogo(38), cx = viewW / 2;
+  text('$ ./claude-chess --menu', cx, yEnd + 28, C.green, 14, 'center');
+  const opp = NAME[other(opts.side)];
+  const rows = [`vs ${opp}`, 'hot-seat (2p)', 'difficulty', 'play as', `sound: ${muted ? 'off' : 'on'}`, 'exit'];
+  const left = cx - 150, y0 = yEnd + 70;
+  rows.forEach((r, i) => {
+    const y = y0 + i * 34, sel = i === menuSel, colr = sel ? C.orange : C.ink;
+    if (sel && hovered(left - 10, y, 190, 30)) { ctx.fillStyle = '#d9775720'; ctx.fillRect(left - 10, y - 15, 190, 30); }
+    text((sel ? '> ' : '  ') + r, left, y, colr, 18, 'left', sel ? 8 : 0, sel);
+    uiHits.push({x: left - 10, y, w: 190, h: 30, row: i, act: () => { menuSel = i; activate(i); }});
+    if (i === 2 || i === 3) {
+      const ax = left + 200, val = i === 2 ? DIFFS[opts.diff] : SHORT[opts.side];
+      const hl = hovered(ax - 18, y, 36, 30), hr = hovered(ax + 104, y, 36, 30);
+      if (hl) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax - 18, y - 15, 36, 30); }
+      if (hr) { ctx.fillStyle = '#d9775733'; ctx.fillRect(ax + 104, y - 15, 36, 30); }
+      text('◀', ax, y, hl ? '#fff' : sel ? C.orange : C.dim, 18, 'center');
+      text(val, ax + 61, y, sel ? '#fff' : C.ink, 18, 'center', 0, true);
+      text('▶', ax + 122, y, hr ? '#fff' : sel ? C.orange : C.dim, 18, 'center');
+      uiHits.push({x: ax - 18, y, w: 36, h: 30, act: () => { menuSel = i; changeOpt(i, -1); }}, {x: ax + 104, y, w: 36, h: 30, act: () => { menuSel = i; changeOpt(i, 1); }});
+    }
+  });
+  const desc = [
+    `you play ${opts.side === 'w' ? 'claude (orange, moves first)' : 'chatgpt (black)'} against the cpu`,
+    'two players, one screen: pass the keyboard',
+    ['easy: looks 1 ply ahead and improvises', 'normal: looks 3 plies ahead', 'hard: looks 5 plies ahead, no mercy'][opts.diff],
+    'your side when playing the cpu',
+    'retro beeps, toggle any time with M',
+    'cd .. (back to the arcade game select)'][menuSel];
+  text(desc, cx, y0 + rows.length * 34 + 6, C.soft, 13, 'center');
+  text(`record vs cpu: ${rec.w}W ${rec.l}L ${rec.d}D`, cx, y0 + rows.length * 34 + 32, C.yellow, 13, 'center');
+  text('↑↓ select · ←→ change · space / click to run · esc exit', cx, WH - 20, C.soft, 12, 'center');
+}
+
+function draw(time) {
+  uiHits = [];
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = '#08090b'; ctx.fillRect(0, 0, cv.width, cv.height); // letterbox
+  ctx.setTransform(dpr * scale, 0, 0, dpr * scale, 0, dpr * offY);
+  ctx.fillStyle = C.bg; ctx.fillRect(0, 0, viewW, WH);
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = C.grid;
+  for (let gx = 12; gx < viewW; gx += 24) for (let gy = 12; gy < WH; gy += 24) ctx.fillRect(gx, gy, 1.5, 1.5);
+  if (state === 'menu') drawMenu(); else drawPlay(time);
+}
+
+// ---------- loop ----------
+function setHud(k, v) { if (hudCache[k] !== v) { hudCache[k] = v; hud[k].textContent = v; } }
+function updateAria() {
+  if (state === 'menu') { cv.setAttribute('aria-label', 'Claude Chess menu'); return; }
+  const last = g.hist.length ? g.hist[g.hist.length - 1].san : 'none';
+  const tail = g.result ? `${resultText().title}, ${resultText().line}` : `${NAME[g.s.turn]} to move`;
+  cv.setAttribute('aria-label', `Chess board, ${mode === 'ai' ? 'you vs the computer' : 'two players'}. Last move ${last}. ${tail}.`);
+}
+function material() {
+  let m = 0;
+  for (const p of g.s.b) if (p) m += (E.col(p) === 'w' ? 1 : -1) * E.VAL[p.toLowerCase()];
+  m = Math.round(m / 100);
+  return m === 0 ? '=' : m > 0 ? `claude +${m}` : `chatgpt +${-m}`;
+}
+let last = performance.now();
+function frame(now) {
+  requestAnimationFrame(frame);
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  menuT += dt;
+  if (state === 'over') overT += dt;
+  if (anim) { anim.t += dt / 0.16; if (anim.t >= 1) anim = null; }
+  resignArm = Math.max(0, resignArm - dt);
+  if (state === 'play' && mode === 'ai' && !g.result) {
+    if (!thinking && !anim && g.s.turn !== opts.side) startAI();
+    if (thinking) {
+      thinking.t += dt;
+      if (aiDone && aiDone.id === thinking.id && thinking.t >= 0.45 && !anim) {
+        const r = aiDone.m, m = r && g.legal.find(x => x.f === r.f && x.t === r.t && (x.promo || null) === r.promo);
+        thinking = null; aiDone = null;
+        if (m) play(m);
+      }
+    }
+  }
+  for (const q of parts) { q.vy += 500 * dt; q.x += q.vx * dt; q.y += q.vy * dt; q.life -= dt; }
+  parts = parts.filter(q => q.life > 0);
+  setHud('turn', g.result ? 'game over' : SHORT[g.s.turn]); setHud('move', g.s.full);
+  setHud('last', g.hist.length ? g.hist[g.hist.length - 1].san : '-'); setHud('mat', material());
+  draw(now / 1000);
+}
+
+// ?perft runs the move-generator self-test (known node counts) and logs the results
+if (/[?&]perft/.test(location.search)) {
+  const tests = [[E.START, [20, 400, 8902, 197281]], ['r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1', [48, 2039, 97862]],
+    ['8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0 1', [14, 191, 2812, 43238]], ['r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0 1', [6, 264, 9467]]];
+  let ok = true;
+  for (const [fen, want] of tests) want.forEach((n, i) => { const got = E.perft(E.fromFEN(fen), i + 1); if (got !== n) ok = false; console.log(`perft ${i + 1} ${got === n ? 'ok  ' : 'FAIL'} ${got} (want ${n}) ${fen}`); });
+  console.log(ok ? 'perft: all ok' : 'perft: FAILED');
+  window.perftResult = ok; // read by tests
+}
+
+resize();
+new ResizeObserver(resize).observe(screen);
+g = newGame();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
